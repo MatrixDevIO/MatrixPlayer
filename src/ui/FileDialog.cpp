@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -14,11 +15,14 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollBar>
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
 namespace {
+
+constexpr int kRowHeight = 44; // 逻辑像素，Qt 会随 DPI 自动缩放
 
 const QStringList& videoExtensions()
 {
@@ -48,78 +52,166 @@ QString humanSize(qint64 bytes)
     return QStringLiteral("%1 GB").arg(bytes / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
 }
 
-class FileItemDelegate : public QStyledItemDelegate {
+// 绘制统一的线性图标（文件夹 / 视频 / 桌面 / 下载 / 视频目录 / 主目录 / 磁盘）。
+QPixmap placePixmap(const QString& kind, const QColor& color, int side = 20)
+{
+    QPixmap pix(side * 2, side * 2);
+    pix.fill(Qt::transparent);
+    QPainter p(&pix);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.scale(2.0, 2.0);
+    p.setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    const double s = side;
+
+    if (kind == QLatin1String("video")) {
+        p.drawRoundedRect(QRectF(2, 3, s - 4, s - 6), 3, 3);
+        p.setBrush(color);
+        p.setPen(Qt::NoPen);
+        QPainterPath tri;
+        tri.moveTo(s * 0.42, s * 0.36);
+        tri.lineTo(s * 0.66, s * 0.5);
+        tri.lineTo(s * 0.42, s * 0.64);
+        tri.closeSubpath();
+        p.drawPath(tri);
+    } else if (kind == QLatin1String("drive")) {
+        p.drawRoundedRect(QRectF(2, 4, s - 4, s - 8), 3, 3);
+        p.drawLine(QPointF(2, s - 7), QPointF(s - 2, s - 7));
+    } else if (kind == QLatin1String("home")) {
+        p.drawLine(QPointF(2, s * 0.5), QPointF(s * 0.5, 3));
+        p.drawLine(QPointF(s * 0.5, 3), QPointF(s - 2, s * 0.5));
+        p.drawRect(QRectF(4, s * 0.5, s - 8, s * 0.42));
+    } else if (kind == QLatin1String("download")) {
+        p.drawLine(QPointF(s * 0.5, 2), QPointF(s * 0.5, s * 0.62));
+        p.drawLine(QPointF(s * 0.28, s * 0.44), QPointF(s * 0.5, s * 0.66));
+        p.drawLine(QPointF(s * 0.72, s * 0.44), QPointF(s * 0.5, s * 0.66));
+        p.drawLine(QPointF(3, s - 4), QPointF(s - 3, s - 4));
+    } else if (kind == QLatin1String("desktop")) {
+        p.drawRoundedRect(QRectF(2, 3, s - 4, s - 8), 2, 2);
+        p.drawLine(QPointF(s * 0.35, s - 2), QPointF(s * 0.65, s - 2));
+        p.drawLine(QPointF(s * 0.5, s - 5), QPointF(s * 0.5, s - 2));
+    } else { // folder
+        QPainterPath path;
+        path.moveTo(2, 5);
+        path.lineTo(s * 0.42, 5);
+        path.lineTo(s * 0.52, 7.5);
+        path.lineTo(s - 2, 7.5);
+        path.lineTo(s - 2, s - 4);
+        path.lineTo(2, s - 4);
+        path.closeSubpath();
+        p.drawPath(path);
+    }
+    p.end();
+    pix.setDevicePixelRatio(2.0);
+    return pix;
+}
+
+QIcon iconFor(const QString& kind, const QColor& color)
+{
+    return QIcon(placePixmap(kind, color));
+}
+
+// 左侧位置栏与文件列表共用同一套行高与绘制规则，保证不重叠。
+class RowDelegate : public QStyledItemDelegate {
 public:
-    using QStyledItemDelegate::QStyledItemDelegate;
+    enum Kind { Places, Files };
+
+    explicit RowDelegate(Kind kind, QObject* parent = nullptr)
+        : QStyledItemDelegate(parent), m_kind(kind) {}
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        Q_UNUSED(option);
+        Q_UNUSED(index);
+        return QSize(0, kRowHeight);
+    }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option,
                const QModelIndex& index) const override
     {
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
+
         const bool selected = option.state & QStyle::State_Selected;
         const bool hovered = option.state & QStyle::State_MouseOver;
-        const QRect r = option.rect.adjusted(2, 2, -2, -2);
+        const bool playing = index.data(Qt::UserRole + 10).toBool();
+        const QRect row = option.rect;
 
-        if (selected || hovered) {
+        // 行底不透明填充，避免透明 viewport 叠加残影。
+        painter->fillRect(row, QColor(0x12, 0x14, 0x1B));
+
+        const QRectF box = QRectF(row).adjusted(4, 3, -4, -3);
+        if (playing) {
             painter->setPen(Qt::NoPen);
-            painter->setBrush(selected ? QColor(124, 92, 255, 60)
-                                       : QColor(255, 255, 255, 14));
-            painter->drawRoundedRect(r, 8, 8);
+            painter->setBrush(QColor(124, 92, 255, 40));
+            painter->drawRoundedRect(box, 10, 10);
+            painter->setPen(QPen(QColor(124, 92, 255, 110), 1.0));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+        } else if (selected) {
+            painter->setPen(QPen(QColor(124, 92, 255, 120), 1.0));
+            painter->setBrush(QColor(124, 92, 255, 45));
+            painter->drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+        } else if (hovered) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(255, 255, 255, 14));
+            painter->drawRoundedRect(box, 10, 10);
+        }
+
+        if (m_kind == Places) {
+            const QString name = index.data(Qt::DisplayRole).toString();
+            const QString kind = index.data(Qt::UserRole).toString();
+            const QIcon icon = iconFor(kind, selected ? QColor(0xD9, 0xCE, 0xFF)
+                                                      : QColor(0x99, 0xA2, 0xB4));
+            const QRect iconRect(row.left() + 14, row.center().y() - 10, 20, 20);
+            icon.paint(painter, iconRect, Qt::AlignCenter);
+            QFont f = option.font;
+            f.setPixelSize(14);
+            painter->setFont(f);
+            painter->setPen(selected ? Qt::white : QColor(0xC5, 0xCC, 0xD9));
+            painter->drawText(QRect(iconRect.right() + 14, row.top(),
+                                    row.width() - iconRect.right() - 26, row.height()),
+                              Qt::AlignVCenter | Qt::AlignLeft, name);
+            painter->restore();
+            return;
         }
 
         const bool isDir = index.data(Qt::UserRole).toBool();
         const QString name = index.data(Qt::DisplayRole).toString();
         const QString detail = index.data(Qt::UserRole + 1).toString();
 
-        // 图标
-        const QRectF iconRect(r.left() + 10, r.center().y() - 11, 22, 22);
-        painter->setPen(QPen(selected ? QColor(0xC9, 0xB6, 0xFF) : QColor(0x8F, 0x98, 0xAD), 1.6,
-                             Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        painter->setBrush(Qt::NoBrush);
-        if (isDir) {
-            QPainterPath p;
-            p.moveTo(iconRect.left(), iconRect.top() + 5);
-            p.lineTo(iconRect.left() + 8, iconRect.top() + 5);
-            p.lineTo(iconRect.left() + 10, iconRect.top() + 8);
-            p.lineTo(iconRect.right(), iconRect.top() + 8);
-            p.lineTo(iconRect.right(), iconRect.bottom());
-            p.lineTo(iconRect.left(), iconRect.bottom());
-            p.closeSubpath();
-            painter->drawPath(p);
-        } else {
-            painter->drawRoundedRect(iconRect.adjusted(1, 2, -1, -2), 4, 4);
-            painter->setBrush(selected ? QColor(0xC9, 0xB6, 0xFF) : QColor(0xB6, 0xBE, 0xD0));
-            painter->setPen(Qt::NoPen);
-            QPainterPath tri;
-            tri.moveTo(iconRect.center().x() - 3, iconRect.center().y() - 4);
-            tri.lineTo(iconRect.center().x() + 4, iconRect.center().y());
-            tri.lineTo(iconRect.center().x() - 3, iconRect.center().y() + 4);
-            tri.closeSubpath();
-            painter->drawPath(tri);
-        }
+        const QRect iconRect(row.left() + 14, row.center().y() - 11, 22, 22);
+        const QIcon icon = iconFor(isDir ? QStringLiteral("folder") : QStringLiteral("video"),
+                                   selected ? QColor(0xD9, 0xCE, 0xFF)
+                                            : QColor(0x9A, 0xA3, 0xB5));
+        icon.paint(painter, iconRect, Qt::AlignCenter);
 
-        // 名称
-        const int textLeft = int(iconRect.right()) + 12;
-        const int detailWidth = 92;
-        QRect nameRect(textLeft, r.top(), r.width() - textLeft - detailWidth - 8, r.height());
-        QFont f = option.font;
-        f.setPixelSize(13);
-        painter->setFont(f);
+        const int detailWidth = 96;
+        const int textLeft = iconRect.right() + 14;
+        QRect nameRect(textLeft, row.top() + 5,
+                       row.width() - textLeft - detailWidth - 18, kRowHeight / 2);
+        QFont titleFont = option.font;
+        titleFont.setPixelSize(14);
+        painter->setFont(titleFont);
         painter->setPen(selected ? Qt::white : QColor(0xE6, 0xEA, 0xF2));
-        const QString elided =
-            painter->fontMetrics().elidedText(name, Qt::ElideMiddle, nameRect.width());
-        painter->drawText(nameRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
+        painter->drawText(nameRect, Qt::AlignVCenter | Qt::AlignLeft,
+                          painter->fontMetrics().elidedText(name, Qt::ElideMiddle,
+                                                            nameRect.width()));
 
-        // 右侧详情
-        QFont small = option.font;
-        small.setPixelSize(11);
-        painter->setFont(small);
-        painter->setPen(QColor(255, 255, 255, 95));
-        painter->drawText(QRect(r.right() - detailWidth, r.top(), detailWidth - 6, r.height()),
-                          Qt::AlignVCenter | Qt::AlignRight, detail);
+        QRect subRect = nameRect;
+        subRect.moveTop(kRowHeight / 2 - 1);
+        subRect.setHeight(kRowHeight / 2);
+        QFont subFont = option.font;
+        subFont.setPixelSize(12);
+        painter->setFont(subFont);
+        painter->setPen(QColor(255, 255, 255, 105));
+        painter->drawText(subRect, Qt::AlignVCenter | Qt::AlignLeft, detail);
+
         painter->restore();
     }
+
+private:
+    Kind m_kind;
 };
 
 QStringList videoNameFilters()
@@ -139,7 +231,7 @@ FileDialog::FileDialog(Mode mode, QWidget* parent)
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setModal(true);
-    resize(860, 560);
+    resize(900, 600);
 
     const QString start = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
     m_currentDir = QDir(start.isEmpty() ? QDir::homePath() : start).absolutePath();
@@ -171,14 +263,14 @@ QString FileDialog::pickDirectory(QWidget* parent, const QString& startDir)
 QWidget* FileDialog::createTitleBar()
 {
     auto* bar = new QWidget(this);
-    bar->setFixedHeight(46);
+    bar->setFixedHeight(48);
     auto* layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(18, 0, 12, 0);
+    layout->setContentsMargins(20, 0, 14, 0);
 
     auto* title = new QLabel(m_mode == Mode::OpenFiles ? QStringLiteral("打开视频")
                                                        : QStringLiteral("选择文件夹"),
                              bar);
-    title->setStyleSheet(QStringLiteral("color:#F2F4FA;font-size:14px;font-weight:700;"));
+    title->setStyleSheet(QStringLiteral("color:#F2F4FA;font-size:15px;font-weight:700;"));
     layout->addWidget(title);
     layout->addStretch(1);
 
@@ -199,55 +291,58 @@ QWidget* FileDialog::createTitleBar()
 
 QWidget* FileDialog::createSidebar()
 {
-    auto* side = new QWidget(this);
-    side->setFixedWidth(176);
-    auto* layout = new QVBoxLayout(side);
-    layout->setContentsMargins(10, 8, 10, 12);
-    layout->setSpacing(4);
+    m_places = new QListWidget(this);
+    m_places->setFixedWidth(196);
+    m_places->setFrameShape(QFrame::NoFrame);
+    m_places->setItemDelegate(new RowDelegate(RowDelegate::Places, m_places));
+    m_places->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_places->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_places->setUniformItemSizes(true);
+    m_places->setSpacing(0);
+    m_places->setStyleSheet(
+        QStringLiteral("QListWidget{background:transparent;border:none;outline:none;}"
+                       "QScrollBar:vertical{width:6px;background:transparent;margin:2px;}"
+                       "QScrollBar::handle:vertical{background:rgba(255,255,255,40);"
+                       "border-radius:3px;min-height:24px;}"
+                       "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"));
+    m_places->setGridSize(QSize(0, kRowHeight));
 
     struct Place {
         QString name;
-        QStandardPaths::StandardLocation location;
+        QString kind;
+        QString path;
     };
-    const Place places[] = {
-        { QStringLiteral("桌面"), QStandardPaths::DesktopLocation },
-        { QStringLiteral("下载"), QStandardPaths::DownloadLocation },
-        { QStringLiteral("视频"), QStandardPaths::MoviesLocation },
-        { QStringLiteral("主目录"), QStandardPaths::HomeLocation },
+    QList<Place> places;
+    const auto addStd = [&places](const QString& name, const QString& kind,
+                                  QStandardPaths::StandardLocation location) {
+        const QString path = QStandardPaths::writableLocation(location);
+        if (!path.isEmpty())
+            places.append({ name, kind, path });
     };
-    for (const Place& place : places) {
-        const QString path =
-            QStandardPaths::writableLocation(place.location);
-        if (path.isEmpty())
-            continue;
-        auto* button = new QPushButton(place.name, side);
-        button->setCursor(Qt::PointingHandCursor);
-        button->setStyleSheet(
-            QStringLiteral("QPushButton{text-align:left;padding:8px 12px;border:none;"
-                           "border-radius:8px;color:#C9D0DE;background:transparent;}"
-                           "QPushButton:hover{background:rgba(255,255,255,16);color:white;}"));
-        connect(button, &QPushButton::clicked, this, [this, path] { navigateTo(path); });
-        layout->addWidget(button);
+    addStd(QStringLiteral("桌面"), QStringLiteral("desktop"),
+           QStandardPaths::DesktopLocation);
+    addStd(QStringLiteral("下载"), QStringLiteral("download"),
+           QStandardPaths::DownloadLocation);
+    addStd(QStringLiteral("视频"), QStringLiteral("video"),
+           QStandardPaths::MoviesLocation);
+    addStd(QStringLiteral("主目录"), QStringLiteral("home"), QStandardPaths::HomeLocation);
+
+    for (const QFileInfo& drive : QDir::drives()) {
+        places.append({ drive.absoluteFilePath().left(2), QStringLiteral("drive"),
+                        drive.absoluteFilePath() });
     }
 
-    layout->addSpacing(8);
-    auto* drivesLabel = new QLabel(QStringLiteral("此电脑"), side);
-    drivesLabel->setStyleSheet(QStringLiteral("color:rgba(255,255,255,90);font-size:11px;"
-                                              "padding:4px 12px;"));
-    layout->addWidget(drivesLabel);
-    for (const QFileInfo& drive : QDir::drives()) {
-        auto* button = new QPushButton(drive.absoluteFilePath(), side);
-        button->setCursor(Qt::PointingHandCursor);
-        button->setStyleSheet(
-            QStringLiteral("QPushButton{text-align:left;padding:7px 12px;border:none;"
-                           "border-radius:8px;color:#B9C1D2;background:transparent;}"
-                           "QPushButton:hover{background:rgba(255,255,255,16);color:white;}"));
-        const QString path = drive.absoluteFilePath();
-        connect(button, &QPushButton::clicked, this, [this, path] { navigateTo(path); });
-        layout->addWidget(button);
+    for (const Place& place : places) {
+        auto* item = new QListWidgetItem(place.name, m_places);
+        item->setData(Qt::UserRole, place.kind);
+        item->setData(Qt::UserRole + 1, place.path);
+        item->setSizeHint(QSize(0, kRowHeight));
     }
-    layout->addStretch(1);
-    return side;
+
+    connect(m_places, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        navigateTo(item->data(Qt::UserRole + 1).toString());
+    });
+    return m_places;
 }
 
 QWidget* FileDialog::createToolbar()
@@ -255,15 +350,15 @@ QWidget* FileDialog::createToolbar()
     auto* bar = new QWidget(this);
     auto* layout = new QHBoxLayout(bar);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(6);
+    layout->setSpacing(8);
 
     const QString navStyle =
         QStringLiteral("QPushButton{background:rgba(255,255,255,12);border:none;border-radius:8px;"
-                       "color:#CDD3E1;padding:0 12px;height:32px;}"
+                       "color:#CDD3E1;padding:0 12px;height:34px;}"
                        "QPushButton:hover{background:rgba(255,255,255,24);color:white;}");
 
     auto* up = new QPushButton(QStringLiteral("↑"), bar);
-    up->setFixedSize(34, 32);
+    up->setFixedSize(36, 34);
     up->setStyleSheet(navStyle);
     up->setToolTip(QStringLiteral("返回上级 (Backspace)"));
     connect(up, &QPushButton::clicked, this, [this] {
@@ -273,43 +368,27 @@ QWidget* FileDialog::createToolbar()
     });
     layout->addWidget(up);
 
-    m_addressEdit = new QLineEdit(bar);
-    m_addressEdit->setFixedHeight(32);
-    m_addressEdit->setStyleSheet(
-        QStringLiteral("QLineEdit{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,16);"
-                       "border-radius:8px;color:#E8ECF5;padding:0 10px;font-size:12px;}"
-                       "QLineEdit:focus{border-color:#7C5CFF;}"));
-    connect(m_addressEdit, &QLineEdit::returnPressed, this, [this] {
-        navigateTo(m_addressEdit->text().trimmed());
-    });
-    layout->addWidget(m_addressEdit, 1);
+    m_breadcrumb = new QWidget(bar);
+    auto* crumbLayout = new QHBoxLayout(m_breadcrumb);
+    crumbLayout->setContentsMargins(6, 0, 6, 0);
+    crumbLayout->setSpacing(2);
+    m_breadcrumb->setStyleSheet(
+        QStringLiteral("QWidget{background:rgba(255,255,255,9);border-radius:10px;}"));
+    layout->addWidget(m_breadcrumb, 1);
+    rebuildBreadcrumb();
 
     m_filterCombo = new QComboBox(bar);
-    m_filterCombo->setFixedHeight(32);
+    m_filterCombo->setFixedHeight(34);
     m_filterCombo->addItem(QStringLiteral("视频文件"));
     m_filterCombo->addItem(QStringLiteral("所有文件"));
     m_filterCombo->setStyleSheet(
         QStringLiteral("QComboBox{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,16);"
-                       "border-radius:8px;color:#E8ECF5;padding:0 10px;font-size:12px;}"
+                       "border-radius:9px;color:#E8ECF5;padding:0 12px;font-size:13px;}"
                        "QComboBox QAbstractItemView{background:#1E2129;color:#E8ECF5;"
                        "selection-background-color:#5B49C9;border:1px solid rgba(255,255,255,18);}"));
     connect(m_filterCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) { refresh(); });
+            [this](int) { populate(); });
     layout->addWidget(m_filterCombo);
-
-    if (m_mode == Mode::OpenFiles) {
-        m_modeButton = new QPushButton(QStringLiteral("选择文件夹"), bar);
-        m_modeButton->setFixedHeight(32);
-        m_modeButton->setStyleSheet(navStyle);
-        connect(m_modeButton, &QPushButton::clicked, this, [this] {
-            m_mode = Mode::PickDirectory;
-            m_modeButton->setVisible(false);
-            m_okButton->setText(QStringLiteral("选择此文件夹"));
-            m_filterCombo->setVisible(false);
-            update();
-        });
-        layout->addWidget(m_modeButton);
-    }
     return bar;
 }
 
@@ -318,7 +397,7 @@ QWidget* FileDialog::createBottomBar()
     auto* bar = new QWidget(this);
     auto* layout = new QHBoxLayout(bar);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
+    layout->setSpacing(12);
 
     auto* label = new QLabel(m_mode == Mode::OpenFiles ? QStringLiteral("文件名")
                                                        : QStringLiteral("文件夹"),
@@ -327,32 +406,34 @@ QWidget* FileDialog::createBottomBar()
     layout->addWidget(label);
 
     m_nameEdit = new QLineEdit(bar);
-    m_nameEdit->setFixedHeight(34);
+    m_nameEdit->setFixedHeight(36);
     m_nameEdit->setStyleSheet(
         QStringLiteral("QLineEdit{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,18);"
-                       "border-radius:8px;color:#F2F4FA;padding:0 10px;font-size:12px;}"
+                       "border-radius:9px;color:#F2F4FA;padding:0 12px;font-size:13px;}"
                        "QLineEdit:focus{border-color:#7C5CFF;}"));
     connect(m_nameEdit, &QLineEdit::returnPressed, this, &FileDialog::acceptSelection);
     layout->addWidget(m_nameEdit, 1);
 
     auto* cancel = new QPushButton(QStringLiteral("取消"), bar);
-    cancel->setFixedSize(88, 34);
+    cancel->setFixedHeight(36);
+    cancel->setMinimumWidth(72);
     cancel->setCursor(Qt::PointingHandCursor);
     cancel->setStyleSheet(
-        QStringLiteral("QPushButton{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,16);"
-                       "border-radius:8px;color:#D6DBE7;font-size:12px;}"
-                       "QPushButton:hover{background:rgba(255,255,255,20);color:white;}"));
+        QStringLiteral("QPushButton{background:transparent;border:none;color:#B9C1D2;"
+                       "font-size:13px;padding:0 12px;}"
+                       "QPushButton:hover{color:white;}"));
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     layout->addWidget(cancel);
 
     m_okButton = new QPushButton(m_mode == Mode::OpenFiles ? QStringLiteral("打开")
                                                            : QStringLiteral("选择此文件夹"),
                                  bar);
-    m_okButton->setFixedSize(118, 34);
+    m_okButton->setFixedHeight(36);
+    m_okButton->setMinimumWidth(120);
     m_okButton->setCursor(Qt::PointingHandCursor);
     m_okButton->setStyleSheet(
-        QStringLiteral("QPushButton{background:#6C55E0;border:none;border-radius:8px;color:white;"
-                       "font-size:12px;font-weight:600;}"
+        QStringLiteral("QPushButton{background:#6C55E0;border:none;border-radius:9px;color:white;"
+                       "font-size:13px;font-weight:600;padding:0 18px;}"
                        "QPushButton:hover{background:#7C66EE;}"));
     connect(m_okButton, &QPushButton::clicked, this, &FileDialog::acceptSelection);
     layout->addWidget(m_okButton);
@@ -367,8 +448,8 @@ void FileDialog::buildUi()
     auto* panel = new QWidget(this);
     panel->setObjectName(QStringLiteral("dialogPanel"));
     panel->setStyleSheet(
-        QStringLiteral("QWidget#dialogPanel{background:#1A1A1F;border:1px solid rgba(255,255,255,22);"
-                       "border-radius:14px;}"));
+        QStringLiteral("QWidget#dialogPanel{background:#16171D;"
+                       "border:1px solid rgba(255,255,255,20);border-radius:16px;}"));
     outer->addWidget(panel);
 
     auto* layout = new QVBoxLayout(panel);
@@ -378,28 +459,42 @@ void FileDialog::buildUi()
 
     auto* content = new QWidget(panel);
     auto* contentLayout = new QHBoxLayout(content);
-    contentLayout->setContentsMargins(14, 8, 16, 10);
-    contentLayout->setSpacing(12);
+    contentLayout->setContentsMargins(18, 10, 20, 12);
+    contentLayout->setSpacing(16);
     contentLayout->addWidget(createSidebar());
 
     auto* right = new QWidget(content);
     auto* rightLayout = new QVBoxLayout(right);
     rightLayout->setContentsMargins(0, 0, 0, 0);
-    rightLayout->setSpacing(8);
+    rightLayout->setSpacing(10);
     rightLayout->addWidget(createToolbar());
 
     m_list = new QListWidget(right);
-    m_list->setItemDelegate(new FileItemDelegate(m_list));
+    m_list->setItemDelegate(new RowDelegate(RowDelegate::Files, m_list));
     m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_list->setMouseTracking(true);
+    m_list->setUniformItemSizes(true);
+    m_list->setSpacing(0);
+    m_list->setGridSize(QSize(0, kRowHeight));
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_list->setFrameShape(QFrame::NoFrame);
     m_list->setStyleSheet(
-        QStringLiteral("QListWidget{background:rgba(0,0,0,60);border:1px solid rgba(255,255,255,12);"
-                       "border-radius:10px;padding:6px;outline:none;}"));
+        QStringLiteral("QListWidget{background:#12141B;border:1px solid rgba(255,255,255,12);"
+                       "border-radius:12px;outline:none;padding:4px;}"
+                       "QScrollBar:vertical{width:8px;background:transparent;margin:2px;}"
+                       "QScrollBar::handle:vertical{background:rgba(255,255,255,45);"
+                       "border-radius:4px;min-height:32px;}"
+                       "QScrollBar::handle:vertical:hover{background:rgba(255,255,255,70);}"
+                       "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"));
+    m_list->viewport()->setAutoFillBackground(true);
+    QPalette listPalette = m_list->palette();
+    listPalette.setColor(QPalette::Base, QColor(0x12, 0x14, 0x1B));
+    listPalette.setColor(QPalette::Window, QColor(0x12, 0x14, 0x1B));
+    m_list->setPalette(listPalette);
+
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
         const QString path = item->data(Qt::UserRole + 2).toString();
-        const QFileInfo info(path);
-        if (info.isDir()) {
+        if (QFileInfo(path).isDir()) {
             navigateTo(path);
         } else {
             setProperty("selectedFiles", QStringList{ path });
@@ -414,10 +509,67 @@ void FileDialog::buildUi()
             m_nameEdit->setText(selected.first()->data(Qt::DisplayRole).toString());
     });
     rightLayout->addWidget(m_list, 1);
+
+    m_emptyLabel = new QLabel(QStringLiteral("此文件夹没有可用的视频文件"), right);
+    m_emptyLabel->setAlignment(Qt::AlignCenter);
+    m_emptyLabel->setStyleSheet(
+        QStringLiteral("color:rgba(255,255,255,90);font-size:13px;background:#12141B;"
+                       "border:1px solid rgba(255,255,255,12);border-radius:12px;"));
+    m_emptyLabel->hide();
+    rightLayout->addWidget(m_emptyLabel, 1);
+
     rightLayout->addWidget(createBottomBar());
 
     contentLayout->addWidget(right, 1);
     layout->addWidget(content, 1);
+}
+
+void FileDialog::rebuildBreadcrumb()
+{
+    if (!m_breadcrumb)
+        return;
+    auto* layout = qobject_cast<QHBoxLayout*>(m_breadcrumb->layout());
+    if (!layout)
+        return;
+    while (QLayoutItem* child = layout->takeAt(0)) {
+        if (child->widget())
+            child->widget()->deleteLater();
+        delete child;
+    }
+
+    const auto pillStyle =
+        QStringLiteral("QPushButton{background:transparent;border:none;color:#C8D0DE;"
+                       "padding:0 8px;font-size:12px;height:34px;text-align:left;}"
+                       "QPushButton:hover{background:rgba(255,255,255,16);color:white;"
+                       "border-radius:8px;}");
+
+    QStringList parts = QDir::toNativeSeparators(m_currentDir).split(QLatin1Char('\\'),
+                                                                    Qt::SkipEmptyParts);
+    if (m_currentDir.startsWith(QLatin1Char('/')))
+        parts = m_currentDir.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+
+    QString built;
+    for (int i = 0; i < parts.size(); ++i) {
+        if (i > 0)
+            built += QLatin1Char('/');
+        built += parts.at(i);
+        QString target = built;
+        if (!target.isEmpty() && target.at(0).isLetter() && target.size() >= 2
+            && target.at(1) == QLatin1Char(':'))
+            target += QLatin1Char('/');
+        auto* pill = new QPushButton(parts.at(i), m_breadcrumb);
+        pill->setCursor(Qt::PointingHandCursor);
+        pill->setStyleSheet(pillStyle);
+        const QString path = target;
+        connect(pill, &QPushButton::clicked, this, [this, path] { navigateTo(path); });
+        layout->addWidget(pill);
+        if (i < parts.size() - 1) {
+            auto* sep = new QLabel(QStringLiteral("›"), m_breadcrumb);
+            sep->setStyleSheet(QStringLiteral("color:rgba(255,255,255,60);font-size:12px;"));
+            layout->addWidget(sep);
+        }
+    }
+    layout->addStretch(1);
 }
 
 void FileDialog::navigateTo(const QString& path)
@@ -426,43 +578,62 @@ void FileDialog::navigateTo(const QString& path)
     if (!info.exists() || !info.isDir())
         return;
     m_currentDir = QDir(path).absolutePath();
-    m_addressEdit->setText(QDir::toNativeSeparators(m_currentDir));
+    rebuildBreadcrumb();
     m_nameEdit->clear();
-    refresh();
+    populate();
+
+    for (int i = 0; i < m_places->count(); ++i) {
+        QListWidgetItem* item = m_places->item(i);
+        if (QDir::cleanPath(item->data(Qt::UserRole + 1).toString())
+            == QDir::cleanPath(m_currentDir)) {
+            m_places->setCurrentItem(item);
+            break;
+        }
+    }
+    if (m_places->currentItem()
+        && QDir::cleanPath(m_places->currentItem()->data(Qt::UserRole + 1).toString())
+               != QDir::cleanPath(m_currentDir)) {
+        m_places->clearSelection();
+        m_places->setCurrentItem(nullptr);
+    }
 }
 
-void FileDialog::refresh()
+void FileDialog::populate()
 {
     if (!m_list)
         return;
     m_list->clear();
 
     QDir dir(m_currentDir);
-    QFileInfoList entries;
-    if (m_mode == Mode::PickDirectory || m_filterCombo->currentIndex() == 0) {
-        entries = dir.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
-                                    QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
-    } else {
-        entries = dir.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
-                                    QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
-    }
+    const QFileInfoList entries =
+        dir.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
+                          QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
 
     for (const QFileInfo& info : entries) {
         const bool isDir = info.isDir();
         if (!isDir) {
             if (m_mode == Mode::PickDirectory)
                 continue;
-            if (m_filterCombo->currentIndex() == 0 && !isVideoFile(info))
+            if (m_filterCombo && m_filterCombo->currentIndex() == 0 && !isVideoFile(info))
                 continue;
         }
-        auto* item = new QListWidgetItem();
-        item->setText(info.fileName());
+        auto* item = new QListWidgetItem(info.fileName(), m_list);
         item->setData(Qt::UserRole, isDir);
         item->setData(Qt::UserRole + 1,
                       isDir ? QStringLiteral("文件夹") : humanSize(info.size()));
         item->setData(Qt::UserRole + 2, info.absoluteFilePath());
-        m_list->addItem(item);
+        item->setSizeHint(QSize(0, kRowHeight));
     }
+    updateEmptyState();
+}
+
+void FileDialog::updateEmptyState()
+{
+    if (!m_emptyLabel || !m_list)
+        return;
+    const bool empty = m_list->count() == 0;
+    m_emptyLabel->setVisible(empty);
+    m_list->setVisible(!empty);
 }
 
 void FileDialog::acceptSelection()
