@@ -2040,11 +2040,16 @@ void MainWindow::applyWindowState(WindowState state)
 void MainWindow::updateWindowRounding()
 {
 #ifdef Q_OS_WIN
-    // Windows 11：普通窗口使用 12px 圆角，最大化/全屏改为方角避免露出桌面。
-    if (!winId())
+    // 纯 DWM 圆角：普通窗口 12px 圆角，最大化/全屏改为方角。
+    // 同时关闭系统亮色描边，避免圆角处露出白边。
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    if (!hwnd)
         return;
+    const DWORD darkMode = 1u;
+    DwmSetWindowAttribute(hwnd, 20, &darkMode, sizeof(darkMode)); // 深色标题/边框
     const DWORD preference = (m_windowState == WindowState::Normal) ? 2u : 1u;
-    DwmSetWindowAttribute(reinterpret_cast<HWND>(winId()), 33, &preference,
-                          sizeof(preference));
+    DwmSetWindowAttribute(hwnd, 33, &preference, sizeof(preference));
+    const DWORD borderNone = 0x000D0908u; // 与窗口底色一致的深色描边（COLORREF: #08090D）
+    DwmSetWindowAttribute(hwnd, 34, &borderNone, sizeof(borderNone));
 #endif
 }

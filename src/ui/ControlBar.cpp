@@ -176,9 +176,10 @@ ControlBar::ControlBar(QWidget* parent)
     m_speedButton->setFocusPolicy(Qt::NoFocus);
     m_speedButton->setFixedSize(54, 30);
     m_speedButton->setStyleSheet(QStringLiteral(
-        "QPushButton { background: rgba(255,255,255,12); border: 1px solid rgba(255,255,255,18);"
-        " border-radius: 8px; color: #DDE1EC; font-size: 12px; font-weight: 600; }"
-        "QPushButton:hover { background: rgba(255,255,255,24); color: white; }"));
+        "QPushButton { background: transparent; border: none; color: rgba(221,225,236,190);"
+        " font-size: 12px; font-weight: 600; }"
+        "QPushButton:hover { color: rgba(255,255,255,245); }"
+        "QPushButton:pressed { color: white; }"));
     m_speedButton->setToolTip(QStringLiteral("播放速度 ([ / ])"));
     rightLayout->addWidget(m_speedButton);
 
