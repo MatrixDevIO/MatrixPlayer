@@ -10,6 +10,7 @@
 #include "ui/EmptyState.h"
 #include "ui/FileDialog.h"
 #include "ui/I18n.h"
+#include "ui/IconButton.h"
 #include "ui/PlaylistPanel.h"
 #include "ui/SettingsPanel.h"
 #include "ui/Theme.h"
@@ -37,6 +38,15 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTextStream>
+#include <QGraphicsOpacityEffect>
+#include <QPropertyAnimation>
+#ifdef Q_OS_WIN
+#include <dwmapi.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <QFont>
 #include <QGuiApplication>
 #include <QImage>
@@ -158,6 +168,7 @@ void MainWindow::showEvent(QShowEvent* event)
                            MOD_CONTROL | MOD_ALT, 'W') != FALSE;
     }
 #endif
+    updateWindowRounding();
 }
 
 bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr* result)
@@ -207,6 +218,22 @@ void MainWindow::buildUi()
     m_settingsPanel = new SettingsPanel(this);
     m_toast = new Toast(m_body);
 
+    // 播放列表折叠手柄：独立浮动层，absolute 定位浮在视频之上，不参与布局。
+    m_playlistHandle = new IconButton(IconButton::Icon::ChevronRight, m_body);
+    m_playlistHandle->setIconSize(18);
+    m_playlistHandle->setFixedSize(30, 96);
+    m_playlistHandle->setFlatBackground(true);
+    m_playlistHandle->setToolTip(QStringLiteral("折叠 / 展开播放列表"));
+    auto* handleShadow = new QGraphicsDropShadowEffect(m_playlistHandle);
+    handleShadow->setBlurRadius(8.0);
+    handleShadow->setOffset(0.0, 1.0);
+    handleShadow->setColor(QColor(0, 0, 0, 180));
+    m_playlistHandle->setGraphicsEffect(handleShadow);
+    m_playlistHandle->installEventFilter(this);
+    connect(m_playlistHandle, &QAbstractButton::clicked, this, [this] {
+        setPlaylistCollapsed(!m_playlistCollapsed, true);
+    });
+
     m_playlistPanel->setVisible(true);
     m_controlBar->setVolume(m_engine.volume(), m_engine.isMuted());
     m_controlBar->setSpeed(m_engine.speed());
@@ -225,7 +252,7 @@ void MainWindow::buildUi()
     connect(m_titleBar, &TitleBar::closeClicked, this, &QWidget::close);
     connect(m_emptyState, &EmptyState::openClicked, this, &MainWindow::openFileDialog);
     connect(m_video, &VideoRender::doubleClicked, this,
-            [this] { setFullscreen(!m_fullscreen); });
+            [this] { setFullscreen(!isFullscreenState()); });
 
     connect(m_controlBar, &ControlBar::playPauseClicked, this, &MainWindow::togglePlayPause);
     connect(m_controlBar, &ControlBar::previousClicked, this, &MainWindow::playPrevious);
@@ -256,7 +283,7 @@ void MainWindow::buildUi()
     connect(m_controlBar, &ControlBar::playlistToggled, this, &MainWindow::togglePlaylist);
     connect(m_controlBar, &ControlBar::loopToggled, this, &MainWindow::cycleLoopMode);
     connect(m_controlBar, &ControlBar::fullscreenToggled, this,
-            [this] { setFullscreen(!m_fullscreen); });
+            [this] { setFullscreen(!isFullscreenState()); });
     connect(m_controlBar, &ControlBar::wallpaperToggled, this,
             &MainWindow::toggleWallpaperMode);
 
@@ -417,9 +444,9 @@ void MainWindow::createShortcuts()
     });
     addShortcut(QKeySequence(Qt::Key_M), [this] { m_engine.setMuted(!m_engine.isMuted()); });
     addShortcut(QKeySequence(Qt::Key_S), [this] { takeScreenshot(); });
-    addShortcut(QKeySequence(Qt::Key_F), [this] { setFullscreen(!m_fullscreen); });
+    addShortcut(QKeySequence(Qt::Key_F), [this] { setFullscreen(!isFullscreenState()); });
     addShortcut(QKeySequence(Qt::Key_Escape), [this] {
-        if (m_fullscreen)
+        if (isFullscreenState())
             setFullscreen(false);
     });
     addShortcut(QKeySequence::Open, [this] { openFileDialog(); });
@@ -431,10 +458,10 @@ void MainWindow::createShortcuts()
     addShortcut(QKeySequence(Qt::Key_N), [this] { playNext(); });
     addShortcut(QKeySequence(Qt::Key_P), [this] { playPrevious(); });
     addShortcut(QKeySequence(Qt::Key_BracketLeft), [this] {
-        m_engine.setSpeed(std::max(0.25, m_engine.speed() - 0.25));
+        m_engine.setSpeed((std::max)(0.25, m_engine.speed() - 0.25));
     });
     addShortcut(QKeySequence(Qt::Key_BracketRight), [this] {
-        m_engine.setSpeed(std::min(4.0, m_engine.speed() + 0.25));
+        m_engine.setSpeed((std::min)(4.0, m_engine.speed() + 0.25));
     });
     addShortcut(QKeySequence(QStringLiteral("Ctrl+0")), [this] { m_engine.setSpeed(1.0); });
     addShortcut(QKeySequence(Qt::Key_Delete), [this] { stopPlayback(); });
@@ -479,7 +506,7 @@ void MainWindow::restoreSettings()
         settings.value(QStringLiteral("ui/playlistVisible"), true).toBool();
     m_playlistCollapsed =
         settings.value(QStringLiteral("ui/playlistCollapsed"), false).toBool();
-    m_playlistWidth = m_playlistCollapsed ? 30 : PlaylistWidth;
+    m_playlistWidth = m_playlistCollapsed ? 0 : PlaylistWidth;
     setPlaylistCollapsed(m_playlistCollapsed, false);
     m_controlBar->setPlaylistVisible(m_playlistVisible);
     m_playlistPanel->setVisible(m_playlistVisible);
@@ -491,15 +518,17 @@ void MainWindow::restoreSettings()
         const QRect area = screen->availableGeometry();
         move(area.center() - QPoint(width() / 2, height() / 2));
     }
-    if (settings.value(QStringLiteral("ui/maximized"), false).toBool())
+    if (settings.value(QStringLiteral("ui/maximized"), false).toBool()) {
         setWindowState(windowState() | Qt::WindowMaximized);
+        m_windowState = WindowState::Maximized;
+    }
 
     QStringList files = settings.value(QStringLiteral("playlist/files")).toStringList();
     m_playlistModel.setFiles(files);
     m_playlistModel.setCurrentIndex(
         settings.value(QStringLiteral("playlist/current"), -1).toInt());
 
-    m_titleBar->setMaximized(isMaximized());
+    m_titleBar->setMaximized(m_windowState == WindowState::Maximized || isMaximized());
     showControls();
 }
 
@@ -519,7 +548,8 @@ void MainWindow::saveSettings()
     settings.setValue(QStringLiteral("playlist/current"), m_playlistModel.currentIndex());
     settings.setValue(QStringLiteral("ui/playlistVisible"), m_playlistVisible);
     settings.setValue(QStringLiteral("ui/geometry"), saveGeometry());
-    settings.setValue(QStringLiteral("ui/maximized"), isMaximized());
+    settings.setValue(QStringLiteral("ui/maximized"),
+                      m_windowState == WindowState::Maximized || isMaximized());
     settings.setValue(QStringLiteral("subtitle/fontScale"), m_subtitleOverlay->fontScale());
     settings.setValue(QStringLiteral("subtitle/color"),
                       m_subtitleOverlay->textColor().name());
@@ -1056,7 +1086,7 @@ void MainWindow::togglePlaylist()
 
 void MainWindow::setPlaylistVisible(bool visible)
 {
-    if (m_fullscreen && visible)
+    if (isFullscreenState() && visible)
         return;
     m_playlistVisible = visible;
     m_playlistPanel->setVisible(visible);
@@ -1064,15 +1094,19 @@ void MainWindow::setPlaylistVisible(bool visible)
     positionOverlays();
     if (visible)
         m_playlistPanel->raise();
+    updatePlaylistHandle();
 }
 
 void MainWindow::setPlaylistCollapsed(bool collapsed, bool animate)
 {
     m_playlistCollapsed = collapsed;
     m_playlistPanel->setCollapsed(collapsed);
+    m_playlistPanel->setVisible(m_playlistVisible && !collapsed);
+    m_handleHoverShown = false;
     QSettings().setValue(QStringLiteral("ui/playlistCollapsed"), collapsed);
 
-    const int target = collapsed ? 30 : PlaylistWidth;
+    // 折叠后播放列表不占宽度，视频与控制栏铺满。
+    const int target = collapsed ? 0 : PlaylistWidth;
     if (m_playlistAnim) {
         m_playlistAnim->stop();
         m_playlistAnim->deleteLater();
@@ -1088,6 +1122,8 @@ void MainWindow::setPlaylistCollapsed(bool collapsed, bool animate)
         connect(m_playlistAnim, &QVariantAnimation::valueChanged, this,
                 [this](const QVariant& value) {
                     m_playlistWidth = value.toInt();
+                    m_playlistPanel->setVisible(m_playlistVisible
+                                                && !m_playlistCollapsed);
                     positionOverlays();
                 });
         m_playlistAnim->start();
@@ -1101,17 +1137,41 @@ void MainWindow::setPlaylistCollapsed(bool collapsed, bool animate)
         m_expandHideTimer->setSingleShot(true);
         m_expandHideTimer->setInterval(700);
         connect(m_expandHideTimer, &QTimer::timeout, this, [this] {
-            m_playlistPanel->setExpandHandleVisible(false);
+            m_handleHoverShown = false;
+            updatePlaylistHandle();
         });
     }
     m_expandHideTimer->stop();
-    m_playlistPanel->setExpandHandleVisible(false);
+    updatePlaylistHandle();
+}
+
+void MainWindow::updatePlaylistHandle()
+{
+    if (!m_playlistHandle)
+        return;
+    m_playlistHandle->setIconType(m_playlistCollapsed ? IconButton::Icon::ChevronLeft
+                                                      : IconButton::Icon::ChevronRight);
+    m_playlistHandle->setToolTip(m_playlistCollapsed
+                                     ? QStringLiteral("展开播放列表")
+                                     : QStringLiteral("折叠播放列表"));
+    const bool show = m_playlistVisible && !isFullscreenState()
+        && (!m_playlistCollapsed || m_handleHoverShown);
+    m_playlistHandle->setVisible(show);
+    if (show)
+        m_playlistHandle->raise();
 }
 
 void MainWindow::toggleMaximized()
 {
-    if (isMaximized()) {
+    if (isFullscreenState()) {
+        // 全屏中双击标题栏：退出全屏，回到进入全屏前的状态。
+        setFullscreen(false);
+        return;
+    }
+
+    if (m_windowState == WindowState::Maximized || isMaximized()) {
         showNormal();
+        applyWindowState(WindowState::Normal);
         if (m_hasNormalGeometry) {
             QRect target = m_lastNormalGeometry;
             if (QScreen* s = QGuiApplication::screenAt(target.center())
@@ -1126,14 +1186,23 @@ void MainWindow::toggleMaximized()
         }
     } else {
         rememberNormalGeometry();
+        const QRect normalBefore = m_lastNormalGeometry;
+        const bool hadNormal = m_hasNormalGeometry;
         showMaximized();
+        // showMaximized 过程中的 resize 事件可能把最大化尺寸误记为普通几何，这里恢复快照。
+        if (hadNormal) {
+            m_lastNormalGeometry = normalBefore;
+            m_hasNormalGeometry = true;
+        }
+        applyWindowState(WindowState::Maximized);
     }
-    m_titleBar->setMaximized(isMaximized());
+    if (m_titleBar)
+        m_titleBar->setMaximized(m_windowState == WindowState::Maximized);
 }
 
 void MainWindow::rememberNormalGeometry()
 {
-    if (!isVisible() || m_fullscreen || isMaximized()
+    if (!isVisible() || isFullscreenState() || isMaximized()
         || windowState().testFlag(Qt::WindowMaximized)
         || windowState().testFlag(Qt::WindowFullScreen))
         return;
@@ -1141,6 +1210,13 @@ void MainWindow::rememberNormalGeometry()
     if (IsZoomed(reinterpret_cast<HWND>(winId())))
         return;
 #endif
+    // 排除与可用屏幕等大的“伪普通”几何（最大化过渡期间可能出现）。
+    if (QScreen* s = screen()) {
+        const QRect available = s->availableGeometry();
+        if (geometry().width() >= available.width() - 2
+            && geometry().height() >= available.height() - 2)
+            return;
+    }
     m_lastNormalGeometry = geometry();
     m_hasNormalGeometry = true;
 }
@@ -1159,17 +1235,24 @@ void MainWindow::resizeEvent(QResizeEvent* event)
 
 void MainWindow::toggleFullscreen()
 {
-    setFullscreen(!m_fullscreen);
+    setFullscreen(!isFullscreenState());
 }
 
 void MainWindow::setFullscreen(bool fullscreen)
 {
-    if (m_fullscreen == fullscreen)
+    if (fullscreen == isFullscreenState())
         return;
-    m_fullscreen = fullscreen;
 
     if (fullscreen) {
-        m_wasMaximized = isMaximized();
+        // 记录进入全屏前的真实状态，供退出时准确恢复。
+        m_stateBeforeFullscreen =
+            (m_windowState == WindowState::Maximized || isMaximized())
+                ? WindowState::Maximized
+                : WindowState::Normal;
+        if (m_stateBeforeFullscreen == WindowState::Normal)
+            rememberNormalGeometry();
+        applyWindowState(WindowState::FullScreen);
+
         m_playlistVisibleBeforeFullscreen = m_playlistVisible;
         if (m_playlistVisible)
             setPlaylistVisible(false);
@@ -1187,9 +1270,16 @@ void MainWindow::setFullscreen(bool fullscreen)
         m_controlBar->hide();
         setCursor(Qt::BlankCursor);
     } else {
-        showNormal();
-        if (m_wasMaximized)
+        // 退出全屏：进入前是最大化则回最大化，否则回 Normal 并恢复原 geometry。
+        if (m_stateBeforeFullscreen == WindowState::Maximized) {
             showMaximized();
+            applyWindowState(WindowState::Maximized);
+        } else {
+            showNormal();
+            applyWindowState(WindowState::Normal);
+            if (m_hasNormalGeometry)
+                setGeometry(m_lastNormalGeometry);
+        }
 
         m_rootLayout->insertWidget(0, m_titleBar);
         m_titleBar->show();
@@ -1403,7 +1493,7 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
     connect(openFolder, &QAction::triggered, this, &MainWindow::openFolderDialog);
     auto* playlist = menu.addAction(QStringLiteral("播放列表"));
     connect(playlist, &QAction::triggered, this, &MainWindow::togglePlaylist);
-    auto* fullscreen = menu.addAction(m_fullscreen ? QStringLiteral("退出全屏")
+    auto* fullscreen = menu.addAction(isFullscreenState() ? QStringLiteral("退出全屏")
                                                     : QStringLiteral("全屏"));
     connect(fullscreen, &QAction::triggered, this, &MainWindow::toggleFullscreen);
 
@@ -1513,8 +1603,8 @@ void MainWindow::showControls()
     if (!m_controlBar)
         return;
     const bool wasHidden =
-        !m_controlBar->isVisible() || (m_fullscreen && !m_titleBar->isVisible());
-    if (m_fullscreen) {
+        !m_controlBar->isVisible() || (isFullscreenState() && !m_titleBar->isVisible());
+    if (isFullscreenState()) {
         m_titleBar->show();
         m_titleBar->raise();
     }
@@ -1533,7 +1623,7 @@ void MainWindow::hideControls()
     if (m_controlBar->underMouse() || m_titleBar->underMouse())
         return;
 
-    if (m_fullscreen) {
+    if (isFullscreenState()) {
         m_titleBar->hide();
         m_controlBar->hide();
         positionOverlays();
@@ -1554,7 +1644,7 @@ void MainWindow::restartHideTimer()
     if (!m_hideTimer)
         return;
     m_hideTimer->stop();
-    if (m_fullscreen ||
+    if (isFullscreenState() ||
         (m_engine.state() == PlayerEngine::State::Playing && m_engine.hasMedia()))
         m_hideTimer->start();
 }
@@ -1592,34 +1682,52 @@ void MainWindow::positionOverlays()
     const QRect area = m_body->rect();
     // 覆盖式布局：视频区域铺满到窗口底部，控制栏透明浮在视频之上。
     QRect videoArea(0, 0, area.width(), area.height());
-    if (m_playlistVisible && !m_fullscreen)
+    if (m_playlistVisible && !isFullscreenState())
         videoArea.setWidth(area.width() - m_playlistWidth);
 
     m_video->setGeometry(videoArea);
     m_emptyState->setGeometry(videoArea);
     m_subtitleOverlay->setGeometry(videoArea);
 
-    if (m_playlistVisible && !m_fullscreen) {
+    m_playlistPanel->setVisible(m_playlistVisible && !m_playlistCollapsed
+                                && !isFullscreenState());
+    if (m_playlistVisible && !m_playlistCollapsed && !isFullscreenState()) {
         m_playlistPanel->setGeometry(area.width() - m_playlistWidth, 0, m_playlistWidth,
                                      area.height());
         m_playlistPanel->show();
     }
 
-    if (m_fullscreen)
+    if (isFullscreenState())
         m_titleBar->setGeometry(0, 0, area.width(), 52);
 
     const int overlayWidth =
-        (m_playlistVisible && !m_fullscreen) ? area.width() - m_playlistWidth : area.width();
+        (m_playlistVisible && !m_playlistCollapsed && !isFullscreenState())
+            ? area.width() - m_playlistWidth
+            : area.width();
     m_controlBar->setGeometry(0, area.height() - ControlBarHeight, overlayWidth,
                               ControlBarHeight);
 
-    if (m_playlistVisible && !m_fullscreen)
+    if (m_playlistVisible && !m_playlistCollapsed && !isFullscreenState())
         m_playlistPanel->raise();
-    if (m_fullscreen && m_titleBar->isVisible())
+    if (isFullscreenState() && m_titleBar->isVisible())
         m_titleBar->raise();
     m_controlBar->raise();
     // 字幕位于控制栏之上，避免半透明工具栏遮挡字幕。
     m_subtitleOverlay->raise();
+
+    if (m_playlistHandle) {
+        // 展开时手柄右边缘紧贴面板左边界；折叠时贴窗口右侧内缘。均垂直居中。
+        const int handleWidth = m_playlistHandle->width();
+        const int handleX = m_playlistCollapsed
+            ? area.width() - handleWidth
+            : area.width() - PlaylistWidth - handleWidth;
+        m_playlistHandle->setGeometry(handleX,
+                                      (area.height() - m_playlistHandle->height()) / 2,
+                                      handleWidth, m_playlistHandle->height());
+        updatePlaylistHandle();
+        if (m_playlistHandle->isVisible())
+            m_playlistHandle->raise();
+    }
     m_toast->raise();
 }
 
@@ -1630,11 +1738,16 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         return false;
     }
 
+    if (watched == m_playlistHandle) {
+        return false; // 悬停反馈由 IconButton 自身的图标颜色过渡完成
+    }
+
     // 折叠状态下，只有鼠标在窗口内移动时才浮出展开柄，静止或移出窗口后收起。
     if (event->type() == QEvent::MouseMove && m_playlistCollapsed && m_playlistVisible) {
         auto* mouse = static_cast<QMouseEvent*>(event);
         if (frameGeometry().contains(mouse->globalPosition().toPoint())) {
-            m_playlistPanel->setExpandHandleVisible(true);
+            m_handleHoverShown = true;
+            updatePlaylistHandle();
             m_expandHideTimer->start();
         }
     }
@@ -1664,7 +1777,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
             constexpr int edge = 7;
             const bool onEdge = local.x() <= edge || local.x() >= width() - edge
                 || local.y() <= edge || local.y() >= height() - edge;
-            if (mouse->button() == Qt::LeftButton && !m_fullscreen && !onEdge) {
+            if (mouse->button() == Qt::LeftButton && !isFullscreenState() && !onEdge) {
                 m_dragCandidate = true;
                 m_dragActive = false;
                 m_dragStartGlobal = mouse->globalPosition().toPoint();
@@ -1806,7 +1919,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         case QEvent::MouseButtonRelease:
         case QEvent::Wheel:
         case QEvent::KeyPress:
-            if (event->type() == QEvent::MouseButtonPress && !m_fullscreen
+            if (event->type() == QEvent::MouseButtonPress && !isFullscreenState()
                 && !isMaximized()) {
                 const QPoint local = mapFromGlobal(QCursor::pos());
                 constexpr int edge = 9;
@@ -1816,7 +1929,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                     return true;
                 }
             }
-            if (event->type() == QEvent::MouseMove && !m_fullscreen && !isMaximized()
+            if (event->type() == QEvent::MouseMove && !isFullscreenState() && !isMaximized()
                 && !(static_cast<QMouseEvent*>(event)->buttons() & Qt::LeftButton)) {
                 const Qt::Edges edges =
                     resizeEdgesAt(mapFromGlobal(static_cast<QMouseEvent*>(event)
@@ -1899,6 +2012,39 @@ void MainWindow::dropEvent(QDropEvent* event)
 void MainWindow::changeEvent(QEvent* event)
 {
     QMainWindow::changeEvent(event);
-    if (event->type() == QEvent::WindowStateChange && m_titleBar)
-        m_titleBar->setMaximized(isMaximized());
+    if (event->type() != QEvent::WindowStateChange || !m_titleBar)
+        return;
+
+    // 外部（系统菜单 / Win+↑ / 双击）改变最大化状态时同步状态机，
+    // 全屏期间忽略，避免污染进入全屏前记录的状态。
+    if (isFullscreenState())
+        return;
+
+    if (isMaximized() || windowState().testFlag(Qt::WindowMaximized)) {
+        if (m_windowState != WindowState::Maximized)
+            applyWindowState(WindowState::Maximized);
+    } else if (m_windowState != WindowState::Normal) {
+        applyWindowState(WindowState::Normal);
+    }
+    m_titleBar->setMaximized(m_windowState == WindowState::Maximized);
+}
+
+void MainWindow::applyWindowState(WindowState state)
+{
+    m_windowState = state;
+    if (m_titleBar)
+        m_titleBar->setMaximized(state != WindowState::Normal);
+    updateWindowRounding();
+}
+
+void MainWindow::updateWindowRounding()
+{
+#ifdef Q_OS_WIN
+    // Windows 11：普通窗口使用 12px 圆角，最大化/全屏改为方角避免露出桌面。
+    if (!winId())
+        return;
+    const DWORD preference = (m_windowState == WindowState::Normal) ? 2u : 1u;
+    DwmSetWindowAttribute(reinterpret_cast<HWND>(winId()), 33, &preference,
+                          sizeof(preference));
+#endif
 }

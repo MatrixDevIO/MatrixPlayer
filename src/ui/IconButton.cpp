@@ -7,6 +7,8 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRadialGradient>
+#include <QVariantAnimation>
 
 #include <algorithm>
 #include <cmath>
@@ -19,6 +21,14 @@ IconButton::IconButton(Icon icon, QWidget* parent)
     setFocusPolicy(Qt::NoFocus);
     setAttribute(Qt::WA_Hover, true);
     setIconSize(20);
+
+    m_hoverAnim = new QVariantAnimation(this);
+    m_hoverAnim->setDuration(140);
+    m_hoverAnim->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_hoverAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        m_hoverProgress = value.toReal();
+        update();
+    });
 }
 
 void IconButton::setIconType(Icon icon)
@@ -45,6 +55,12 @@ void IconButton::setAccent(bool accent)
     update();
 }
 
+void IconButton::setFlatBackground(bool flat)
+{
+    m_flatBackground = flat;
+    update();
+}
+
 QSize IconButton::sizeHint() const
 {
     const int side = m_accent ? std::max(42, m_iconSize + 20) : std::max(30, m_iconSize + 14);
@@ -54,12 +70,20 @@ QSize IconButton::sizeHint() const
 void IconButton::enterEvent(QEnterEvent* event)
 {
     QAbstractButton::enterEvent(event);
+    m_hoverAnim->stop();
+    m_hoverAnim->setStartValue(m_hoverProgress);
+    m_hoverAnim->setEndValue(1.0);
+    m_hoverAnim->start();
     update();
 }
 
 void IconButton::leaveEvent(QEvent* event)
 {
     QAbstractButton::leaveEvent(event);
+    m_hoverAnim->stop();
+    m_hoverAnim->setStartValue(m_hoverProgress);
+    m_hoverAnim->setEndValue(0.0);
+    m_hoverAnim->start();
     update();
 }
 
@@ -70,7 +94,6 @@ void IconButton::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     const QRectF bounds = rect().adjusted(1, 1, -1, -1);
-    const bool hovered = underMouse();
     const bool pressed = isDown();
     const bool checked = isChecked();
     const bool enabled = isEnabled();
@@ -78,24 +101,47 @@ void IconButton::paintEvent(QPaintEvent* event)
     QColor iconColor = enabled ? QColor(0xC9, 0xCE, 0xDB) : QColor(0x5A, 0x60, 0x70);
 
     if (m_accent) {
-        // 播放/暂停主按钮：默认无底板，仅白色图标；悬停时给轻微圆形高亮。
+        // 播放/暂停主按钮：默认无底板，仅白色图标；悬停时淡入轻微圆形高光。
         const QRectF circle = bounds.adjusted(1.5, 1.5, -1.5, -1.5);
-        if (enabled && (hovered || pressed)) {
+        const qreal strength = pressed ? 1.0 : m_hoverProgress;
+        if (enabled && strength > 0.01) {
+            QRadialGradient glow(circle.center(), circle.width() / 2.0);
+            const int alpha = int((pressed ? 30 : 18) * strength);
+            glow.setColorAt(0.0, QColor(255, 255, 255, alpha));
+            glow.setColorAt(1.0, QColor(255, 255, 255, 0));
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(255, 255, 255, pressed ? 30 : 16));
+            painter.setBrush(glow);
             painter.drawEllipse(circle);
         }
 
         iconColor = enabled ? Qt::white : QColor(0x6E, 0x73, 0x80);
-    } else if (hovered || checked) {
-        QColor background = checked ? QColor(124, 92, 255, 55) : QColor(255, 255, 255, 18);
-        if (pressed)
-            background = QColor(255, 255, 255, 28);
-        painter.setPen(checked ? QPen(QColor(124, 92, 255, 120), 1.0) : Qt::NoPen);
-        painter.setBrush(background);
+    } else if (!m_flatBackground && (m_hoverProgress > 0.01 || checked)) {
+        // 悬停 / 按压：竖直半透明渐变（上浅下略深），并随悬停进度淡入淡出。
+        const qreal strength = pressed ? 1.0 : m_hoverProgress;
+        const int topAlpha = int((checked ? 34 : 12) * strength);
+        const int bottomAlpha = int((checked ? 62 : 30) * strength);
+        QLinearGradient gradient(bounds.topLeft(), bounds.bottomLeft());
+        if (checked) {
+            gradient.setColorAt(0.0, QColor(124, 92, 255, topAlpha));
+            gradient.setColorAt(1.0, QColor(124, 92, 255, bottomAlpha));
+        } else {
+            gradient.setColorAt(0.0, QColor(255, 255, 255, topAlpha));
+            gradient.setColorAt(1.0, QColor(255, 255, 255, bottomAlpha));
+        }
+        painter.setPen(checked ? QPen(QColor(124, 92, 255, int(120 * strength)), 1.0) : Qt::NoPen);
+        painter.setBrush(gradient);
         painter.drawRoundedRect(bounds, 9, 9);
         if (enabled)
             iconColor = Qt::white;
+    }
+
+    if (m_flatBackground && enabled) {
+        // 透明底板：仅用图标颜色反馈悬停/按压，不绘制任何底块。
+        const qreal strength = pressed ? 1.0 : qBound<qreal>(0.0, m_hoverProgress, 0.7);
+        iconColor = QColor(
+            int(0xC9 + (255 - 0xC9) * strength),
+            int(0xCE + (255 - 0xCE) * strength),
+            int(0xDB + (255 - 0xDB) * strength));
     }
 
     const double side =

@@ -3,6 +3,8 @@
 #include <QAbstractButton>
 #include <QIcon>
 
+class QVariantAnimation;
+
 class IconButton : public QAbstractButton {
     Q_OBJECT
 
@@ -48,6 +50,7 @@ public:
 
     void setIconSize(int size);
     void setAccent(bool accent);
+    void setFlatBackground(bool flat);
 
     QSize sizeHint() const override;
 
@@ -62,4 +65,7 @@ private:
     Icon m_icon = Icon::Play;
     int m_iconSize = 20;
     bool m_accent = false;
+    bool m_flatBackground = false;
+    qreal m_hoverProgress = 0.0;
+    QVariantAnimation* m_hoverAnim = nullptr;
 };

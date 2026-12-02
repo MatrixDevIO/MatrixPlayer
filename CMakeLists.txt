@@ -118,6 +118,11 @@ if(MSVC)
     target_compile_options(MatrixPlayer PRIVATE /utf-8 /W3 /permissive-)
 endif()
 
+if(WIN32)
+    target_link_libraries(MatrixPlayer PRIVATE dwmapi)
+    target_compile_definitions(MatrixPlayer PRIVATE NOMINMAX)
+endif()
+
 # ---------------------------------------------------------------------------
 # Windows: copy runtime DLLs next to the executable so it can be launched from
 # the build tree directly.

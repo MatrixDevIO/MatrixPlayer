@@ -108,13 +108,14 @@ RESOURCES += resources/resources.qrc
 # 平台配置
 # ---------------------------------------------------------------------------
 win32 {
+    DEFINES += NOMINMAX
     RC_FILE = resources/app.rc
 
     INCLUDEPATH += $$SDL2_ROOT/include
     LIBS += -L$$FFMPEG_ROOT/lib \
             -lavformat -lavcodec -lavutil -lswscale -lswresample \
             -L$$SDL2_ROOT/lib/x64 -lSDL2 \
-            -luser32 -lgdi32 -lshell32 -lwinmm -lole32
+            -luser32 -lgdi32 -lshell32 -lwinmm -lole32 -ldwmapi
 
     msvc {
         QMAKE_CXXFLAGS += /utf-8 /permissive-

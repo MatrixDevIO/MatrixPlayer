@@ -172,18 +172,6 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
     header->setContentsMargins(0, 0, 0, 0);
     header->setSpacing(2);
 
-    m_collapseButton = new IconButton(IconButton::Icon::ChevronRight, this);
-    m_collapseButton->setIconSize(18);
-    m_collapseButton->setFixedSize(30, 96);
-    m_collapseButton->setToolTip(QStringLiteral("折叠播放列表"));
-    m_collapseOpacity = new QGraphicsOpacityEffect(m_collapseButton);
-    m_collapseOpacity->setOpacity(0.45);
-    m_collapseButton->setGraphicsEffect(m_collapseOpacity);
-    m_collapseFade = new QPropertyAnimation(m_collapseOpacity, "opacity", this);
-    m_collapseFade->setDuration(140);
-    m_collapseFade->setEasingCurve(QEasingCurve::OutCubic);
-    m_collapseButton->installEventFilter(this);
-
     m_countLabel = new QLabel(QStringLiteral("视频列表 · 0"), this);
     m_countLabel->setStyleSheet(
         QStringLiteral("color:#F1F3F9;font-size:14px;font-weight:700;background:transparent;"));
@@ -313,12 +301,8 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
         }
     });
     connect(clearButton, &QAbstractButton::clicked, this, &PlaylistPanel::clearRequested);
-    connect(m_collapseButton, &QAbstractButton::clicked, this, [this] {
-        emit collapseToggled(!m_collapsed);
-    });
     connect(emptyButton, &QPushButton::clicked, this, &PlaylistPanel::addFolderRequested);
 
-    m_collapseButton->raise();
     m_stack->setCurrentIndex(1);
 }
 
@@ -406,13 +390,6 @@ void PlaylistPanel::setCollapsed(bool collapsed)
     m_collapsed = collapsed;
     m_headerWidget->setVisible(!collapsed);
     m_stack->setVisible(!collapsed);
-    m_collapseButton->setIconType(collapsed ? IconButton::Icon::ChevronLeft
-                                            : IconButton::Icon::ChevronRight);
-    m_collapseButton->setToolTip(collapsed ? QStringLiteral("展开播放列表")
-                                           : QStringLiteral("折叠播放列表"));
-    // 收起后默认隐藏唤出柄，鼠标进入窗口时由 MainWindow 唤出。
-    m_collapseButton->setVisible(!collapsed);
-    m_collapseButton->raise();
 
     if (auto* layout = qobject_cast<QVBoxLayout*>(this->layout())) {
         layout->setContentsMargins(collapsed ? 0 : 26, collapsed ? 0 : 16,
@@ -425,40 +402,12 @@ void PlaylistPanel::setCollapsed(bool collapsed)
 
 void PlaylistPanel::setExpandHandleVisible(bool visible)
 {
-    if (!m_collapseButton)
-        return;
-    const bool show = m_collapsed ? visible : true;
-    m_collapseButton->setVisible(show);
-    if (show) {
-        m_collapseButton->raise();
-        m_collapseButton->show();
-    }
-}
-
-bool PlaylistPanel::eventFilter(QObject* watched, QEvent* event)
-{
-    if (watched == m_collapseButton) {
-        if (event->type() == QEvent::Enter) {
-            m_collapseFade->stop();
-            m_collapseFade->setEndValue(1.0);
-            m_collapseFade->start();
-        } else if (event->type() == QEvent::Leave) {
-            m_collapseFade->stop();
-            m_collapseFade->setEndValue(0.45);
-            m_collapseFade->start();
-        }
-    }
-    return QFrame::eventFilter(watched, event);
+    Q_UNUSED(visible); // 折叠手柄已改为 MainWindow 的浮动层
 }
 
 void PlaylistPanel::resizeEvent(QResizeEvent* event)
 {
     QFrame::resizeEvent(event);
-    if (m_collapseButton) {
-        // 折叠/展开手柄固定在面板左侧边缘、垂直居中。
-        m_collapseButton->setGeometry(0, (height() - 96) / 2, 30, 96);
-        m_collapseButton->raise();
-    }
 }
 
 void PlaylistPanel::rebuildCount()

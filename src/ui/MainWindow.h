@@ -8,6 +8,7 @@
 
 class ControlBar;
 class EmptyState;
+class IconButton;
 class PlaylistPanel;
 class SettingsPanel;
 class SubtitleOverlay;
@@ -17,6 +18,8 @@ class VideoRender;
 class WallpaperWindow;
 class QTimer;
 class QMenu;
+class QGraphicsOpacityEffect;
+class QPropertyAnimation;
 class QSystemTrayIcon;
 class QAction;
 class QShowEvent;
@@ -57,6 +60,8 @@ private:
 
     void openFileDialog();
     void rememberNormalGeometry();
+    void updatePlaylistHandle();
+    void updateWindowRounding();
     void openFolderDialog();
     void pasteClipboardUrl();
     void showShortcutHelp();
@@ -128,11 +133,16 @@ private:
     QTimer* m_hideTimer = nullptr;
     QTimer* m_saveTimer = nullptr;
 
+    // 窗口状态机：Normal / Maximized / FullScreen 单一来源，避免多个布尔标志互相覆盖。
+    enum class WindowState { Normal, Maximized, FullScreen };
+    WindowState m_windowState = WindowState::Normal;
+    WindowState m_stateBeforeFullscreen = WindowState::Normal;
+    bool isFullscreenState() const { return m_windowState == WindowState::FullScreen; }
+    void applyWindowState(WindowState state);
+
     bool m_playlistVisible = true;
     bool m_playlistVisibleBeforeFullscreen = true;
     bool m_showIntro = false;
-    bool m_fullscreen = false;
-    bool m_wasMaximized = false;
     bool m_scrubbing = false;
     qint64 m_scrubPosition = 0;
     qint64 m_pendingResumeMs = 0;
@@ -152,6 +162,8 @@ private:
     bool m_playlistCollapsed = false;
     QVariantAnimation* m_playlistAnim = nullptr;
     QTimer* m_expandHideTimer = nullptr;
+    IconButton* m_playlistHandle = nullptr;
+    bool m_handleHoverShown = false;
     QRect m_lastNormalGeometry;
     bool m_hasNormalGeometry = false;
 };

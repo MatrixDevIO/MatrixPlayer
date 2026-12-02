@@ -23,7 +23,6 @@ public:
     void setCollapsed(bool collapsed);
     bool isCollapsed() const { return m_collapsed; }
     void setExpandHandleVisible(bool visible);
-
 signals:
     void fileActivated(int index);
     void addFilesRequested();
@@ -38,7 +37,6 @@ signals:
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
-    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void rebuildCount();
@@ -47,10 +45,7 @@ private:
     QStackedWidget* m_stack = nullptr;
     QLabel* m_countLabel = nullptr;
     IconButton* m_modeButton = nullptr;
-    IconButton* m_collapseButton = nullptr;
     QWidget* m_headerWidget = nullptr;
-    QGraphicsOpacityEffect* m_collapseOpacity = nullptr;
-    QPropertyAnimation* m_collapseFade = nullptr;
     int m_playingIndex = -1;
     int m_playMode = 1;
     bool m_collapsed = false;
