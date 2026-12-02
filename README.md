@@ -1,5 +1,7 @@
 # MatrixPlayer / 矩阵播放器
 
+[中文](README.md) | [English](README.en.md)
+
 基于 **Qt 6 QWidget + FFmpeg + SDL2 + OpenGL** 的跨平台本地视频播放器。界面为无边框暗色设计，控件与播放列表均由 QSS / QPainter 自绘；FFmpeg 负责解封装与解码，QOpenGLWidget 负责视频上屏，SDL2 负责音频输出。
 
 ## 目录

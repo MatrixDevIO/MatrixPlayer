@@ -5,14 +5,18 @@
 #include "ui/Theme.h"
 
 #include <QDir>
+#include <QEvent>
 #include <QFileInfo>
 #include <QFontMetrics>
 #include <QAction>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
+#include <QPalette>
+#include <QPropertyAnimation>
 #include <QUrl>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -60,6 +64,9 @@ public:
         const bool selected = option.state & QStyle::State_Selected;
         const bool hovered = option.state & QStyle::State_MouseOver;
         const bool playing = index.data(PlayingRole).toBool();
+
+        // 每行先铺不透明底色，避免透明 viewport 叠加旧内容导致文字重影/残影。
+        painter->fillRect(option.rect, QColor(0x12, 0x14, 0x1B));
 
         QRectF box = option.rect.adjusted(6, 3, -6, -3);
 
@@ -149,10 +156,11 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
 {
     setObjectName(QStringLiteral("playlistPanel"));
     setStyleSheet(QStringLiteral(
-        "QFrame#playlistPanel { background: rgba(16,18,25,246);"
+        "QFrame#playlistPanel { background: #101219;"
         " border-left: 1px solid rgba(255,255,255,18);"
         " border-top-left-radius: 16px; border-bottom-left-radius: 16px; }"
-        "QListWidget { background: transparent; border: none; outline: none; }"
+        "QListWidget { background: #12141B; border: none; outline: none;"
+        " border-radius: 10px; }"
         "QListWidget::item { border: none; }"));
 
     auto* root = new QVBoxLayout(this);
@@ -162,39 +170,41 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
     m_headerWidget = new QWidget(this);
     auto* header = new QHBoxLayout(m_headerWidget);
     header->setContentsMargins(0, 0, 0, 0);
-    header->setSpacing(5);
+    header->setSpacing(2);
 
-    auto* collapseButton = new IconButton(IconButton::Icon::ChevronLeft, this);
-    collapseButton->setIconSize(14);
-    collapseButton->setToolTip(QStringLiteral("折叠播放列表"));
+    m_collapseButton = new IconButton(IconButton::Icon::ChevronRight, this);
+    m_collapseButton->setIconSize(18);
+    m_collapseButton->setFixedSize(30, 96);
+    m_collapseButton->setToolTip(QStringLiteral("折叠播放列表"));
+    m_collapseOpacity = new QGraphicsOpacityEffect(m_collapseButton);
+    m_collapseOpacity->setOpacity(0.45);
+    m_collapseButton->setGraphicsEffect(m_collapseOpacity);
+    m_collapseFade = new QPropertyAnimation(m_collapseOpacity, "opacity", this);
+    m_collapseFade->setDuration(140);
+    m_collapseFade->setEasingCurve(QEasingCurve::OutCubic);
+    m_collapseButton->installEventFilter(this);
 
-    auto* closeButton = new IconButton(IconButton::Icon::Close, this);
-    closeButton->setIconSize(14);
-    closeButton->setToolTip(QStringLiteral("收起播放列表"));
-
-    auto* title = new QLabel(QStringLiteral("视频列表"), this);
-    title->setStyleSheet(QStringLiteral("color: #F1F3F9; font-size: 15px; font-weight: 700;"));
-    m_countLabel = new QLabel(QStringLiteral("0"), this);
-    m_countLabel->setStyleSheet(QStringLiteral(
-        "color: rgba(255,255,255,110); font-size: 11px; background: rgba(255,255,255,12);"
-        "border-radius: 8px; padding: 2px 7px;"));
+    m_countLabel = new QLabel(QStringLiteral("视频列表 · 0"), this);
+    m_countLabel->setStyleSheet(
+        QStringLiteral("color:#F1F3F9;font-size:14px;font-weight:700;background:transparent;"));
 
     auto* addButton = new IconButton(IconButton::Icon::FilePlus, this);
-    addButton->setIconSize(17);
+    addButton->setIconSize(16);
+    addButton->setFixedSize(26, 26);
     addButton->setToolTip(QStringLiteral("添加文件 / 目录"));
     auto* sortButton = new IconButton(IconButton::Icon::Sort, this);
-    sortButton->setIconSize(17);
+    sortButton->setIconSize(16);
+    sortButton->setFixedSize(26, 26);
     sortButton->setToolTip(QStringLiteral("排序列表"));
     m_modeButton = new IconButton(IconButton::Icon::LoopAll, this);
-    m_modeButton->setIconSize(17);
+    m_modeButton->setIconSize(16);
+    m_modeButton->setFixedSize(26, 26);
     m_modeButton->setCheckable(true);
     auto* clearButton = new IconButton(IconButton::Icon::Trash, this);
     clearButton->setIconSize(15);
+    clearButton->setFixedSize(26, 26);
     clearButton->setToolTip(QStringLiteral("清空列表"));
 
-    header->addWidget(collapseButton);
-    header->addWidget(closeButton);
-    header->addWidget(title);
     header->addWidget(m_countLabel);
     header->addStretch(1);
     header->addWidget(addButton);
@@ -210,6 +220,12 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
     m_list->setItemDelegate(new PlaylistDelegate(m_list));
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_list->setUniformItemSizes(true);
+    m_list->viewport()->setAutoFillBackground(true);
+    QPalette listPalette = m_list->palette();
+    listPalette.setColor(QPalette::Base, QColor(0x12, 0x14, 0x1B));
+    listPalette.setColor(QPalette::Window, QColor(0x12, 0x14, 0x1B));
+    m_list->setPalette(listPalette);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setMouseTracking(true);
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -297,20 +313,12 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
         }
     });
     connect(clearButton, &QAbstractButton::clicked, this, &PlaylistPanel::clearRequested);
-    connect(closeButton, &QAbstractButton::clicked, this, &PlaylistPanel::closeRequested);
-    connect(collapseButton, &QAbstractButton::clicked, this, [this] {
-        emit collapseToggled(true);
+    connect(m_collapseButton, &QAbstractButton::clicked, this, [this] {
+        emit collapseToggled(!m_collapsed);
     });
     connect(emptyButton, &QPushButton::clicked, this, &PlaylistPanel::addFolderRequested);
 
-    m_expandButton = new IconButton(IconButton::Icon::ChevronRight, this);
-    m_expandButton->setIconSize(14);
-    m_expandButton->setToolTip(QStringLiteral("展开播放列表"));
-    m_expandButton->hide();
-    connect(m_expandButton, &QAbstractButton::clicked, this, [this] {
-        emit collapseToggled(false);
-    });
-
+    m_collapseButton->raise();
     m_stack->setCurrentIndex(1);
 }
 
@@ -398,30 +406,62 @@ void PlaylistPanel::setCollapsed(bool collapsed)
     m_collapsed = collapsed;
     m_headerWidget->setVisible(!collapsed);
     m_stack->setVisible(!collapsed);
-    m_expandButton->setFixedSize(24, 64);
-    m_expandButton->setVisible(collapsed);
+    m_collapseButton->setIconType(collapsed ? IconButton::Icon::ChevronLeft
+                                            : IconButton::Icon::ChevronRight);
+    m_collapseButton->setToolTip(collapsed ? QStringLiteral("展开播放列表")
+                                           : QStringLiteral("折叠播放列表"));
+    // 收起后默认隐藏唤出柄，鼠标进入窗口时由 MainWindow 唤出。
+    m_collapseButton->setVisible(!collapsed);
+    m_collapseButton->raise();
 
     if (auto* layout = qobject_cast<QVBoxLayout*>(this->layout())) {
-        layout->setContentsMargins(collapsed ? 0 : 14, collapsed ? 0 : 16,
+        layout->setContentsMargins(collapsed ? 0 : 26, collapsed ? 0 : 16,
                                    collapsed ? 0 : 14, collapsed ? 0 : 14);
         layout->setSpacing(collapsed ? 0 : 10);
     }
 
-    if (collapsed) {
-        m_expandButton->raise();
-        m_expandButton->show();
-    }
     update();
+}
+
+void PlaylistPanel::setExpandHandleVisible(bool visible)
+{
+    if (!m_collapseButton)
+        return;
+    const bool show = m_collapsed ? visible : true;
+    m_collapseButton->setVisible(show);
+    if (show) {
+        m_collapseButton->raise();
+        m_collapseButton->show();
+    }
+}
+
+bool PlaylistPanel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_collapseButton) {
+        if (event->type() == QEvent::Enter) {
+            m_collapseFade->stop();
+            m_collapseFade->setEndValue(1.0);
+            m_collapseFade->start();
+        } else if (event->type() == QEvent::Leave) {
+            m_collapseFade->stop();
+            m_collapseFade->setEndValue(0.45);
+            m_collapseFade->start();
+        }
+    }
+    return QFrame::eventFilter(watched, event);
 }
 
 void PlaylistPanel::resizeEvent(QResizeEvent* event)
 {
     QFrame::resizeEvent(event);
-    if (m_expandButton)
-        m_expandButton->setGeometry((width() - 24) / 2, (height() - 64) / 2, 24, 64);
+    if (m_collapseButton) {
+        // 折叠/展开手柄固定在面板左侧边缘、垂直居中。
+        m_collapseButton->setGeometry(0, (height() - 96) / 2, 30, 96);
+        m_collapseButton->raise();
+    }
 }
 
 void PlaylistPanel::rebuildCount()
 {
-    m_countLabel->setText(QString::number(m_list->count()));
+    m_countLabel->setText(QStringLiteral("视频列表 · %1").arg(m_list->count()));
 }

@@ -45,6 +45,8 @@ protected:
     void dragMoveEvent(QDragMoveEvent* event) override;
     void dropEvent(QDropEvent* event) override;
     void changeEvent(QEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     void buildUi();
@@ -54,6 +56,7 @@ private:
     void saveSettings();
 
     void openFileDialog();
+    void rememberNormalGeometry();
     void openFolderDialog();
     void pasteClipboardUrl();
     void showShortcutHelp();
@@ -148,4 +151,7 @@ private:
     int m_playlistWidth = 320;
     bool m_playlistCollapsed = false;
     QVariantAnimation* m_playlistAnim = nullptr;
+    QTimer* m_expandHideTimer = nullptr;
+    QRect m_lastNormalGeometry;
+    bool m_hasNormalGeometry = false;
 };

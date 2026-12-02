@@ -8,6 +8,7 @@
 #include "ui/BrandLogo.h"
 #include "ui/ControlBar.h"
 #include "ui/EmptyState.h"
+#include "ui/FileDialog.h"
 #include "ui/I18n.h"
 #include "ui/PlaylistPanel.h"
 #include "ui/SettingsPanel.h"
@@ -478,8 +479,8 @@ void MainWindow::restoreSettings()
         settings.value(QStringLiteral("ui/playlistVisible"), true).toBool();
     m_playlistCollapsed =
         settings.value(QStringLiteral("ui/playlistCollapsed"), false).toBool();
-    m_playlistWidth = m_playlistCollapsed ? 22 : PlaylistWidth;
-    m_playlistPanel->setCollapsed(m_playlistCollapsed);
+    m_playlistWidth = m_playlistCollapsed ? 30 : PlaylistWidth;
+    setPlaylistCollapsed(m_playlistCollapsed, false);
     m_controlBar->setPlaylistVisible(m_playlistVisible);
     m_playlistPanel->setVisible(m_playlistVisible);
 
@@ -581,13 +582,7 @@ void MainWindow::openPath(const QString& path)
 
 void MainWindow::openFileDialog()
 {
-    QFileDialog dialog(this, QStringLiteral("打开视频"), QString(),
-                       videoDialogFilter());
-    styleDialog(dialog);
-    dialog.setFileMode(QFileDialog::ExistingFiles);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    const QStringList files = dialog.selectedFiles();
+    const QStringList files = FileDialog::pickFiles(this);
     if (files.isEmpty())
         return;
     addFilesAndPlay(files, files.first());
@@ -595,15 +590,10 @@ void MainWindow::openFileDialog()
 
 void MainWindow::openFolderDialog()
 {
-    QFileDialog dialog(this, QStringLiteral("选择视频文件夹"));
-    styleDialog(dialog);
-    dialog.setFileMode(QFileDialog::Directory);
-    dialog.setOption(QFileDialog::ShowDirsOnly, true);
-    if (dialog.exec() != QDialog::Accepted)
+    const QString dir = FileDialog::pickDirectory(this);
+    if (dir.isEmpty())
         return;
-    const QStringList dirs = dialog.selectedFiles();
-    if (dirs.isEmpty())
-        return;
+    const QStringList dirs{ dir };
 
     const int before = m_playlistModel.count();
     int added = 0;
@@ -1082,7 +1072,7 @@ void MainWindow::setPlaylistCollapsed(bool collapsed, bool animate)
     m_playlistPanel->setCollapsed(collapsed);
     QSettings().setValue(QStringLiteral("ui/playlistCollapsed"), collapsed);
 
-    const int target = collapsed ? 22 : PlaylistWidth;
+    const int target = collapsed ? 30 : PlaylistWidth;
     if (m_playlistAnim) {
         m_playlistAnim->stop();
         m_playlistAnim->deleteLater();
@@ -1105,15 +1095,66 @@ void MainWindow::setPlaylistCollapsed(bool collapsed, bool animate)
         m_playlistWidth = target;
         positionOverlays();
     }
+
+    if (!m_expandHideTimer) {
+        m_expandHideTimer = new QTimer(this);
+        m_expandHideTimer->setSingleShot(true);
+        m_expandHideTimer->setInterval(700);
+        connect(m_expandHideTimer, &QTimer::timeout, this, [this] {
+            m_playlistPanel->setExpandHandleVisible(false);
+        });
+    }
+    m_expandHideTimer->stop();
+    m_playlistPanel->setExpandHandleVisible(false);
 }
 
 void MainWindow::toggleMaximized()
 {
-    if (isMaximized())
+    if (isMaximized()) {
         showNormal();
-    else
+        if (m_hasNormalGeometry) {
+            QRect target = m_lastNormalGeometry;
+            if (QScreen* s = QGuiApplication::screenAt(target.center())
+                                 ? QGuiApplication::screenAt(target.center())
+                                 : screen()) {
+                const QRect available = s->availableGeometry();
+                target.moveLeft(qBound(available.left() - target.width() + 120,
+                                       target.left(), available.right() - 120));
+                target.moveTop(qBound(available.top(), target.top(), available.bottom() - 80));
+            }
+            setGeometry(target);
+        }
+    } else {
+        rememberNormalGeometry();
         showMaximized();
+    }
     m_titleBar->setMaximized(isMaximized());
+}
+
+void MainWindow::rememberNormalGeometry()
+{
+    if (!isVisible() || m_fullscreen || isMaximized()
+        || windowState().testFlag(Qt::WindowMaximized)
+        || windowState().testFlag(Qt::WindowFullScreen))
+        return;
+#ifdef Q_OS_WIN
+    if (IsZoomed(reinterpret_cast<HWND>(winId())))
+        return;
+#endif
+    m_lastNormalGeometry = geometry();
+    m_hasNormalGeometry = true;
+}
+
+void MainWindow::moveEvent(QMoveEvent* event)
+{
+    QMainWindow::moveEvent(event);
+    rememberNormalGeometry();
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+    rememberNormalGeometry();
 }
 
 void MainWindow::toggleFullscreen()
@@ -1549,10 +1590,8 @@ void MainWindow::positionOverlays()
     if (!m_body)
         return;
     const QRect area = m_body->rect();
-    // 窗口模式：底栏占据独立区域；全屏：底栏悬浮在视频之上，画面铺满。
-    const int dockHeight = m_fullscreen ? 0 : ControlBarHeight;
-    const int panelHeight = std::max(0, area.height() - dockHeight);
-    QRect videoArea(0, 0, area.width(), panelHeight);
+    // 覆盖式布局：视频区域铺满到窗口底部，控制栏透明浮在视频之上。
+    QRect videoArea(0, 0, area.width(), area.height());
     if (m_playlistVisible && !m_fullscreen)
         videoArea.setWidth(area.width() - m_playlistWidth);
 
@@ -1562,21 +1601,25 @@ void MainWindow::positionOverlays()
 
     if (m_playlistVisible && !m_fullscreen) {
         m_playlistPanel->setGeometry(area.width() - m_playlistWidth, 0, m_playlistWidth,
-                                     panelHeight);
+                                     area.height());
         m_playlistPanel->show();
     }
 
     if (m_fullscreen)
         m_titleBar->setGeometry(0, 0, area.width(), 52);
-    m_controlBar->setGeometry(0, area.height() - ControlBarHeight, area.width(),
+
+    const int overlayWidth =
+        (m_playlistVisible && !m_fullscreen) ? area.width() - m_playlistWidth : area.width();
+    m_controlBar->setGeometry(0, area.height() - ControlBarHeight, overlayWidth,
                               ControlBarHeight);
 
-    m_subtitleOverlay->raise();
     if (m_playlistVisible && !m_fullscreen)
         m_playlistPanel->raise();
     if (m_fullscreen && m_titleBar->isVisible())
         m_titleBar->raise();
     m_controlBar->raise();
+    // 字幕位于控制栏之上，避免半透明工具栏遮挡字幕。
+    m_subtitleOverlay->raise();
     m_toast->raise();
 }
 
@@ -1585,6 +1628,15 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     if (watched == m_body && event->type() == QEvent::Resize) {
         positionOverlays();
         return false;
+    }
+
+    // 折叠状态下，只有鼠标在窗口内移动时才浮出展开柄，静止或移出窗口后收起。
+    if (event->type() == QEvent::MouseMove && m_playlistCollapsed && m_playlistVisible) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (frameGeometry().contains(mouse->globalPosition().toPoint())) {
+            m_playlistPanel->setExpandHandleVisible(true);
+            m_expandHideTimer->start();
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -1642,21 +1694,37 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                         && frameGeometry().width() >= available.width() - 4
                         && frameGeometry().height() >= available.height() - 4);
                 if (looksMaximized) {
+                    const QRect maxFrame = frameGeometry();
+                    const QPoint cursor = mouse->globalPosition().toPoint();
+                    const double relX = maxFrame.width() > 0
+                        ? double(cursor.x() - maxFrame.left()) / maxFrame.width() : 0.5;
+                    const double relY = maxFrame.height() > 0
+                        ? double(cursor.y() - maxFrame.top()) / maxFrame.height() : 0.04;
                     showNormal();
 #ifdef Q_OS_WIN
                     if (nativeMaximized)
                         ShowWindow(reinterpret_cast<HWND>(winId()), SW_RESTORE);
 #endif
-                    if (!qtMaximized)
-                        resize(1280, 780);
-                    m_dragStartGlobal = mouse->globalPosition().toPoint();
-                    m_dragStartFrame = frameGeometry().topLeft();
-                    delta = QPoint(0, 0);
+                    QRect target;
+                    if (m_hasNormalGeometry) {
+                        target = m_lastNormalGeometry;
+                    } else if (available.isValid()) {
+                        const QSize size(1280, 780);
+                        target = QRect(QPoint(cursor.x() - int(relX * size.width()),
+                                              cursor.y() - int(relY * size.height())),
+                                       size);
+                    } else {
+                        target = QRect(0, 0, 1280, 780);
+                    }
+                    setGeometry(target);
+                    m_dragStartFrame = target.topLeft();
+                    m_dragStartGlobal =
+                        QPoint(cursor.x() - int(relX * target.width()),
+                               cursor.y() - int(relY * target.height()));
+                    delta = cursor - m_dragStartGlobal;
                     logDragEvent(QStringLiteral("restore from maximized to %1,%2 %3x%4")
-                                     .arg(m_dragStartFrame.x())
-                                     .arg(m_dragStartFrame.y())
-                                     .arg(frameGeometry().width())
-                                     .arg(frameGeometry().height()));
+                                     .arg(target.x()).arg(target.y())
+                                     .arg(target.width()).arg(target.height()));
                 }
                 m_dragActive = true;
                 if (m_video)
@@ -1705,29 +1773,56 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 
     auto* widget = qobject_cast<QWidget*>(watched);
     if (widget && (widget == this || isAncestorOf(widget))) {
+        const auto resizeEdgesAt = [this](const QPoint& pos, int zone) {
+            Qt::Edges edges;
+            if (pos.x() <= zone)
+                edges |= Qt::LeftEdge;
+            if (pos.x() >= width() - zone)
+                edges |= Qt::RightEdge;
+            if (pos.y() <= zone)
+                edges |= Qt::TopEdge;
+            if (pos.y() >= height() - zone)
+                edges |= Qt::BottomEdge;
+            return edges;
+        };
+        const auto cursorForEdges = [](Qt::Edges edges) {
+            const bool left = edges & Qt::LeftEdge;
+            const bool right = edges & Qt::RightEdge;
+            const bool top = edges & Qt::TopEdge;
+            const bool bottom = edges & Qt::BottomEdge;
+            if ((left && top) || (right && bottom))
+                return Qt::SizeFDiagCursor;
+            if ((right && top) || (left && bottom))
+                return Qt::SizeBDiagCursor;
+            if (left || right)
+                return Qt::SizeHorCursor;
+            if (top || bottom)
+                return Qt::SizeVerCursor;
+            return Qt::ArrowCursor;
+        };
         switch (event->type()) {
         case QEvent::MouseMove:
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonRelease:
         case QEvent::Wheel:
         case QEvent::KeyPress:
-            if (event->type() == QEvent::MouseButtonPress && !m_fullscreen &&
-                !isMaximized()) {
+            if (event->type() == QEvent::MouseButtonPress && !m_fullscreen
+                && !isMaximized()) {
                 const QPoint local = mapFromGlobal(QCursor::pos());
-                constexpr int edge = 6;
-                Qt::Edges edges;
-                if (local.x() <= edge)
-                    edges |= Qt::LeftEdge;
-                if (local.x() >= width() - edge)
-                    edges |= Qt::RightEdge;
-                if (local.y() <= edge)
-                    edges |= Qt::TopEdge;
-                if (local.y() >= height() - edge)
-                    edges |= Qt::BottomEdge;
+                constexpr int edge = 9;
+                const Qt::Edges edges = resizeEdgesAt(local, edge);
                 if (edges && windowHandle()) {
                     windowHandle()->startSystemResize(edges);
                     return true;
                 }
+            }
+            if (event->type() == QEvent::MouseMove && !m_fullscreen && !isMaximized()
+                && !(static_cast<QMouseEvent*>(event)->buttons() & Qt::LeftButton)) {
+                const Qt::Edges edges =
+                    resizeEdgesAt(mapFromGlobal(static_cast<QMouseEvent*>(event)
+                                                    ->globalPosition().toPoint()),
+                                  9);
+                setCursor(cursorForEdges(edges));
             }
             if (m_controlBar && !m_controlBar->isVisible())
                 showControls();

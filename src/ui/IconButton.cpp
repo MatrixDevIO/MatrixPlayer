@@ -78,30 +78,15 @@ void IconButton::paintEvent(QPaintEvent* event)
     QColor iconColor = enabled ? QColor(0xC9, 0xCE, 0xDB) : QColor(0x5A, 0x60, 0x70);
 
     if (m_accent) {
+        // 播放/暂停主按钮：默认无底板，仅白色图标；悬停时给轻微圆形高亮。
         const QRectF circle = bounds.adjusted(1.5, 1.5, -1.5, -1.5);
-        QLinearGradient gradient(circle.topLeft(), circle.bottomRight());
-        gradient.setColorAt(0.0, QColor(0x8B, 0x6E, 0xFF));
-        gradient.setColorAt(1.0, QColor(0x4B, 0x8B, 0xFF));
-
-        if (hovered && enabled) {
-            QColor glow = Theme::accent();
-            glow.setAlpha(60);
+        if (enabled && (hovered || pressed)) {
             painter.setPen(Qt::NoPen);
-            painter.setBrush(glow);
-            painter.drawEllipse(bounds.adjusted(-2, -2, 2, 2));
+            painter.setBrush(QColor(255, 255, 255, pressed ? 30 : 16));
+            painter.drawEllipse(circle);
         }
 
-        painter.setPen(Qt::NoPen);
-        if (enabled)
-            painter.setBrush(gradient);
-        else
-            painter.setBrush(QColor(0x3A, 0x3F, 0x4E));
-        painter.drawEllipse(circle);
-
-        if (pressed)
-            iconColor = QColor(0xD8, 0xE0, 0xFF);
-        else
-            iconColor = Qt::white;
+        iconColor = enabled ? Qt::white : QColor(0x6E, 0x73, 0x80);
     } else if (hovered || checked) {
         QColor background = checked ? QColor(124, 92, 255, 55) : QColor(255, 255, 255, 18);
         if (pressed)
@@ -113,7 +98,8 @@ void IconButton::paintEvent(QPaintEvent* event)
             iconColor = Qt::white;
     }
 
-    const double side = std::min(bounds.width(), bounds.height()) * 0.78;
+    const double side =
+        std::min(bounds.width(), bounds.height()) * (m_accent ? 0.84 : 0.78);
     const QRectF iconArea(bounds.center().x() - side / 2.0,
                           bounds.center().y() - side / 2.0, side, side);
     drawIcon(painter, iconArea, iconColor);

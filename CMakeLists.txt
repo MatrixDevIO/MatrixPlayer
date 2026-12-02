@@ -5,6 +5,7 @@ project(MatrixPlayer VERSION 1.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
@@ -69,12 +70,16 @@ set(MATRIXPLAYER_SOURCES
     src/ui/Toast.cpp
     src/ui/EmptyState.h
     src/ui/EmptyState.cpp
+    src/ui/FileDialog.h
+    src/ui/FileDialog.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
     src/ui/WallpaperWindow.h
     src/ui/WallpaperWindow.cpp
     src/platform/WallpaperMode.h
     src/platform/WallpaperMode.cpp
+
+    resources/resources.qrc
 )
 
 add_executable(MatrixPlayer WIN32 MACOSX_BUNDLE ${MATRIXPLAYER_SOURCES})

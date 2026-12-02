@@ -21,6 +21,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QGraphicsDropShadowEffect>
 
 #include <algorithm>
 #include <cmath>
@@ -45,9 +46,17 @@ ControlBar::ControlBar(QWidget* parent)
     : QFrame(parent)
 {
     setAttribute(Qt::WA_NoSystemBackground, true);
+    setAttribute(Qt::WA_TranslucentBackground, true);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setMinimumHeight(92);
     setMaximumHeight(92);
+
+    // 透明底栏：给图标与文字加轻微投影，保证亮画面下的可读性。
+    auto* shadow = new QGraphicsDropShadowEffect(this);
+    shadow->setBlurRadius(7);
+    shadow->setOffset(0, 1);
+    shadow->setColor(QColor(0, 0, 0, 200));
+    setGraphicsEffect(shadow);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(20, 10, 20, 10);
@@ -90,7 +99,7 @@ ControlBar::ControlBar(QWidget* parent)
 
     m_playButton = new IconButton(IconButton::Icon::Play, this);
     m_playButton->setAccent(true);
-    m_playButton->setIconSize(22);
+    m_playButton->setIconSize(24);
     m_playButton->setToolTip(QStringLiteral("播放 (空格)"));
 
     m_nextButton = new IconButton(IconButton::Icon::Next, this);
@@ -251,32 +260,8 @@ ControlBar::ControlBar(QWidget* parent)
 void ControlBar::paintEvent(QPaintEvent* event)
 {
     Q_UNUSED(event);
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-
-    const QRectF bounds = rect();
-    QLinearGradient gradient(bounds.topLeft(), bounds.bottomLeft());
-    // 由接近透明过渡到深色实底（alpha 0 → 0.85），避免压住画面观感。
-    gradient.setColorAt(0.0, QColor(0x0B, 0x0D, 0x13, 0));
-    gradient.setColorAt(0.55, QColor(0x0C, 0x0E, 0x15, 120));
-    gradient.setColorAt(1.0, QColor(0x0B, 0x0D, 0x13, 217));
-
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(gradient);
-    painter.drawRect(bounds);
-
-    painter.setPen(QPen(QColor(255, 255, 255, 16), 1.0));
-    painter.drawLine(QPointF(bounds.left(), bounds.top() + 0.5),
-                     QPointF(bounds.right(), bounds.top() + 0.5));
-
-    QLinearGradient highlight(bounds.topLeft(), bounds.topRight());
-    highlight.setColorAt(0.0, QColor(255, 255, 255, 0));
-    highlight.setColorAt(0.45, QColor(124, 92, 255, 90));
-    highlight.setColorAt(0.65, QColor(53, 207, 255, 60));
-    highlight.setColorAt(1.0, QColor(255, 255, 255, 0));
-    painter.setPen(QPen(QBrush(highlight), 1.2));
-    painter.drawLine(QPointF(bounds.left(), bounds.top() + 1.0),
-                     QPointF(bounds.right(), bounds.top() + 1.0));
+    // 完全透明：不绘制底色、描边或分隔线，只保留图标与文字。
+    // 可读性由 ControlBar 上的阴影效果（QGraphicsDropShadowEffect）保证。
 }
 
 void ControlBar::resizeEvent(QResizeEvent* event)
