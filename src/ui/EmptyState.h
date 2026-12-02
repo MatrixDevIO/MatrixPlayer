@@ -1,0 +1,25 @@
+#pragma once
+
+#include <QWidget>
+
+class QEnterEvent;
+class QResizeEvent;
+
+class EmptyState : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit EmptyState(QWidget* parent = nullptr);
+
+signals:
+    void openClicked();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+
+private:
+    bool m_hover = false;
+};

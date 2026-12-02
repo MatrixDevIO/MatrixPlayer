@@ -1,0 +1,168 @@
+#include "ui/SeekSlider.h"
+
+#include "core/FFmpegUtils.h"
+#include "ui/Theme.h"
+
+#include <QFontMetrics>
+#include <QLinearGradient>
+#include <QMouseEvent>
+#include <QPainter>
+
+#include <algorithm>
+
+SeekSlider::SeekSlider(QWidget* parent)
+    : QWidget(parent)
+{
+    setMouseTracking(true);
+    setMinimumHeight(30);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    setCursor(Qt::PointingHandCursor);
+}
+
+void SeekSlider::setRange(qint64 minimum, qint64 maximum)
+{
+    m_minimum = std::max<qint64>(0, minimum);
+    m_maximum = std::max(m_minimum, maximum);
+    m_value = std::max(m_minimum, std::min(m_value, m_maximum));
+    update();
+}
+
+void SeekSlider::setValue(qint64 value)
+{
+    if (m_dragging)
+        return;
+    const qint64 clamped = std::max(m_minimum, std::min(value, m_maximum));
+    if (m_value == clamped)
+        return;
+    m_value = clamped;
+    update();
+}
+
+QRectF SeekSlider::trackRect() const
+{
+    const double side = 8.0;
+    return QRectF(side, height() - 10.0, std::max(1.0, width() - side * 2.0), 4.0);
+}
+
+int SeekSlider::positionToX(qint64 value) const
+{
+    const QRectF track = trackRect();
+    if (m_maximum <= m_minimum)
+        return static_cast<int>(track.left());
+    const double ratio =
+        static_cast<double>(value - m_minimum) / static_cast<double>(m_maximum - m_minimum);
+    return static_cast<int>(track.left() + ratio * track.width());
+}
+
+qint64 SeekSlider::xToValue(int x) const
+{
+    const QRectF track = trackRect();
+    if (track.width() <= 0.0 || m_maximum <= m_minimum)
+        return m_minimum;
+    double ratio = (x - track.left()) / track.width();
+    ratio = std::max(0.0, std::min(1.0, ratio));
+    return m_minimum + static_cast<qint64>(ratio * (m_maximum - m_minimum));
+}
+
+void SeekSlider::paintEvent(QPaintEvent* event)
+{
+    Q_UNUSED(event);
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const QRectF track = trackRect();
+    const bool active = m_maximum > m_minimum && isEnabled();
+    const bool thick = m_hovered || m_dragging;
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(255, 255, 255, thick ? 38 : 28));
+    painter.drawRoundedRect(track.adjusted(0, thick ? -1 : 0, 0, thick ? 1 : 0),
+                            (track.height() + (thick ? 2 : 0)) / 2.0,
+                            (track.height() + (thick ? 2 : 0)) / 2.0);
+
+    const int progressX = positionToX(m_dragging ? m_value : m_value);
+    if (active && progressX > track.left()) {
+        QRectF progress = track;
+        progress.setWidth(progressX - track.left());
+        QLinearGradient gradient(progress.topLeft(), progress.topRight());
+        gradient.setColorAt(0.0, Theme::accent());
+        gradient.setColorAt(1.0, Theme::accentSecondary());
+        painter.setBrush(gradient);
+        painter.drawRoundedRect(progress.adjusted(0, thick ? -1 : 0, 0, thick ? 1 : 0),
+                                progress.height() / 2.0, progress.height() / 2.0);
+    }
+
+    if (active) {
+        const double thumbRadius = m_dragging ? 6.5 : (m_hovered ? 5.5 : 4.0);
+        const QPointF center(progressX, track.center().y());
+        if (m_hovered || m_dragging) {
+            painter.setBrush(QColor(124, 92, 255, 60));
+            painter.drawEllipse(center, thumbRadius + 4.0, thumbRadius + 4.0);
+        }
+        painter.setBrush(QColor(255, 255, 255));
+        painter.drawEllipse(center, thumbRadius, thumbRadius);
+    }
+
+    if (active && (m_hovered || m_dragging)) {
+        const int x = m_dragging ? progressX : m_hoverX;
+        const qint64 timeValue = m_dragging ? m_value : xToValue(x);
+        const QString text = FFmpegUtils::formatTime(timeValue);
+        QFont font = painter.font();
+        font.setPixelSize(11);
+        painter.setFont(font);
+        const QFontMetrics metrics(font);
+        const int textWidth = metrics.horizontalAdvance(text);
+        const int bubbleWidth = textWidth + 18;
+        const int bubbleHeight = 22;
+        int bubbleX = x - bubbleWidth / 2;
+        bubbleX = std::max(2, std::min(bubbleX, width() - bubbleWidth - 2));
+        const QRectF bubble(bubbleX, 0, bubbleWidth, bubbleHeight);
+
+        painter.setPen(QPen(QColor(255, 255, 255, 26), 1));
+        painter.setBrush(QColor(0x1B, 0x1E, 0x27, 245));
+        painter.drawRoundedRect(bubble, 7, 7);
+        painter.setPen(QColor(0xEC, 0xEF, 0xF7));
+        painter.drawText(bubble, Qt::AlignCenter, text);
+    }
+}
+
+void SeekSlider::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() != Qt::LeftButton || m_maximum <= m_minimum)
+        return;
+    m_dragging = true;
+    m_value = xToValue(static_cast<int>(event->position().x()));
+    emit scrubStarted();
+    emit scrubbing(m_value);
+    update();
+}
+
+void SeekSlider::mouseMoveEvent(QMouseEvent* event)
+{
+    m_hoverX = static_cast<int>(event->position().x());
+    m_hovered = true;
+    if (m_dragging) {
+        m_value = xToValue(m_hoverX);
+        emit scrubbing(m_value);
+    }
+    update();
+}
+
+void SeekSlider::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() != Qt::LeftButton || !m_dragging)
+        return;
+    m_dragging = false;
+    m_value = xToValue(static_cast<int>(event->position().x()));
+    emit scrubEnded();
+    emit seekRequested(m_value);
+    update();
+}
+
+void SeekSlider::leaveEvent(QEvent* event)
+{
+    m_hovered = false;
+    if (!m_dragging)
+        update();
+    QWidget::leaveEvent(event);
+}

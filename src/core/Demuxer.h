@@ -1,0 +1,102 @@
+#pragma once
+
+#include "core/PacketQueue.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <QString>
+
+extern "C" {
+#include <libavformat/avformat.h>
+}
+
+// Demuxer owns an AVFormatContext and a reading thread.  It pushes packets of
+// the selected video / audio streams into bounded packet queues.
+class Demuxer {
+public:
+    Demuxer();
+    ~Demuxer();
+
+    bool open(const QString& path, std::string* error);
+    void close();
+
+    void start();
+    void stop();
+
+    bool isOpen() const { return m_fmt != nullptr; }
+    bool isRunning() const { return m_running.load(); }
+    bool isEof() const { return m_eof.load(); }
+
+    AVFormatContext* formatContext() const { return m_fmt; }
+    AVStream* videoStream() const;
+    AVStream* audioStream(int index) const;
+    AVStream* streamAt(int index) const;
+
+    int videoStreamIndex() const { return m_videoIndex; }
+    int audioStreamIndex() const { return m_audioIndex.load(); }
+    const std::vector<int>& audioStreamIndices() const { return m_audioIndices; }
+    const std::vector<int>& subtitleStreamIndices() const { return m_subtitleIndices; }
+
+    bool hasVideo() const { return m_videoIndex >= 0; }
+    bool hasAudio() const { return m_audioIndex.load() >= 0; }
+
+    double duration() const { return m_duration; }
+    double fps() const { return m_fps; }
+    int width() const;
+    int height() const;
+
+    PacketQueue* videoQueue() const { return m_videoQueue.get(); }
+    PacketQueue* audioQueue() const { return m_audioQueue.get(); }
+
+    // Asynchronous seek request (processed by the reading thread).
+    void requestSeek(double seconds);
+    // Blocking seek, must be called before start() or while stopped.
+    void seekImmediate(double seconds);
+
+    // Switches the audio stream; flushes pending audio packets.
+    void setAudioStream(int streamIndex);
+
+    // Allows disabling packet delivery for a stream whose decoder failed to
+    // start, so the queues cannot fill up and stall playback.
+    void setVideoEnabled(bool enabled);
+    void setAudioEnabled(bool enabled);
+
+    const QString& path() const { return m_path; }
+
+private:
+    void readLoop();
+    void doSeekLocked(double seconds);
+    void pushEos();
+
+    AVFormatContext* m_fmt = nullptr;
+    QString m_path;
+
+    std::unique_ptr<PacketQueue> m_videoQueue;
+    std::unique_ptr<PacketQueue> m_audioQueue;
+
+    int m_videoIndex = -1;
+    std::atomic<int> m_audioIndex{-1};
+    std::vector<int> m_audioIndices;
+    std::vector<int> m_subtitleIndices;
+
+    double m_duration = 0.0;
+    double m_fps = 0.0;
+
+    std::thread m_thread;
+    std::atomic<bool> m_running{false};
+    std::atomic<bool> m_eof{false};
+    std::mutex m_readMutex;      // guards av_read_frame / seek / stream switch
+    std::mutex m_waitMutex;
+    std::condition_variable m_waitCv;
+
+    std::atomic<bool> m_seekPending{false};
+    std::atomic<double> m_seekTarget{0.0};
+    std::atomic<bool> m_videoEnabled{true};
+    std::atomic<bool> m_audioEnabled{true};
+};

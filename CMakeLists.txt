@@ -1,0 +1,193 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(MatrixPlayer VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_INCLUDE_CURRENT_DIR ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+option(MATRIXPLAYER_HWACCEL "Build with hardware decoding support" ON)
+
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
+find_package(FFmpeg REQUIRED COMPONENTS avformat avcodec avutil swscale swresample)
+find_package(SDL2 REQUIRED)
+
+set(MATRIXPLAYER_SOURCES
+    src/main.cpp
+
+    src/core/MediaTypes.h
+    src/core/PacketQueue.h
+    src/core/MediaClock.h
+    src/core/FFmpegUtils.h
+    src/core/FFmpegUtils.cpp
+    src/core/Demuxer.h
+    src/core/Demuxer.cpp
+    src/core/Decoder.h
+    src/core/Decoder.cpp
+    src/core/VideoDecoder.h
+    src/core/VideoDecoder.cpp
+    src/core/AudioPlayer.h
+    src/core/AudioPlayer.cpp
+    src/core/VideoRender.h
+    src/core/VideoRender.cpp
+    src/core/SubtitleService.h
+    src/core/SubtitleService.cpp
+    src/core/SubtitleOverlay.h
+    src/core/SubtitleOverlay.cpp
+    src/core/PlayerEngine.h
+    src/core/PlayerEngine.cpp
+    src/core/PlaylistManager.h
+    src/core/PlaylistManager.cpp
+
+    src/ui/Theme.h
+    src/ui/Theme.cpp
+    src/ui/BrandLogo.h
+    src/ui/BrandLogo.cpp
+    src/ui/I18n.h
+    src/ui/I18n.cpp
+    src/ui/IntroScreen.h
+    src/ui/IntroScreen.cpp
+    src/ui/IconButton.h
+    src/ui/IconButton.cpp
+    src/ui/SeekSlider.h
+    src/ui/SeekSlider.cpp
+    src/ui/VolumeSlider.h
+    src/ui/VolumeSlider.cpp
+    src/ui/ControlBar.h
+    src/ui/ControlBar.cpp
+    src/ui/TitleBar.h
+    src/ui/TitleBar.cpp
+    src/ui/PlaylistPanel.h
+    src/ui/PlaylistPanel.cpp
+    src/ui/SettingsPanel.h
+    src/ui/SettingsPanel.cpp
+    src/ui/Toast.h
+    src/ui/Toast.cpp
+    src/ui/EmptyState.h
+    src/ui/EmptyState.cpp
+    src/ui/MainWindow.h
+    src/ui/MainWindow.cpp
+    src/ui/WallpaperWindow.h
+    src/ui/WallpaperWindow.cpp
+    src/platform/WallpaperMode.h
+    src/platform/WallpaperMode.cpp
+)
+
+add_executable(MatrixPlayer WIN32 MACOSX_BUNDLE ${MATRIXPLAYER_SOURCES})
+
+if(WIN32)
+    target_sources(MatrixPlayer PRIVATE resources/app.rc)
+endif()
+
+target_include_directories(MatrixPlayer PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_compile_definitions(MatrixPlayer PRIVATE
+    SDL_MAIN_HANDLED
+)
+
+if(MATRIXPLAYER_HWACCEL)
+    target_compile_definitions(MatrixPlayer PRIVATE MATRIXPLAYER_HWACCEL=1)
+endif()
+
+target_link_libraries(MatrixPlayer PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::OpenGL
+    Qt6::OpenGLWidgets
+    FFmpeg::avformat
+    FFmpeg::avcodec
+    FFmpeg::avutil
+    FFmpeg::swscale
+    FFmpeg::swresample
+    SDL2::SDL2
+)
+
+if(MSVC)
+    target_compile_options(MatrixPlayer PRIVATE /utf-8 /W3 /permissive-)
+endif()
+
+# ---------------------------------------------------------------------------
+# Windows: copy runtime DLLs next to the executable so it can be launched from
+# the build tree directly.
+# ---------------------------------------------------------------------------
+if(WIN32)
+    set(_runtime_dlls "")
+    if(FFMPEG_BIN_DIR)
+        file(GLOB _ffmpeg_dlls
+            "${FFMPEG_BIN_DIR}/avcodec*.dll"
+            "${FFMPEG_BIN_DIR}/avformat*.dll"
+            "${FFMPEG_BIN_DIR}/avutil*.dll"
+            "${FFMPEG_BIN_DIR}/swscale*.dll"
+            "${FFMPEG_BIN_DIR}/swresample*.dll")
+        list(APPEND _runtime_dlls ${_ffmpeg_dlls})
+    endif()
+    if(TARGET SDL2::SDL2)
+        get_target_property(_sdl2_dll SDL2::SDL2 IMPORTED_LOCATION_RELEASE)
+        if(NOT _sdl2_dll)
+            get_target_property(_sdl2_dll SDL2::SDL2 IMPORTED_LOCATION)
+        endif()
+        if(_sdl2_dll AND _sdl2_dll MATCHES "\\.dll$")
+            list(APPEND _runtime_dlls "${_sdl2_dll}")
+        endif()
+    endif()
+
+    if(_runtime_dlls)
+        add_custom_command(TARGET MatrixPlayer POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    ${_runtime_dlls} $<TARGET_FILE_DIR:MatrixPlayer>
+            COMMENT "Copying FFmpeg / SDL2 runtime DLLs")
+    endif()
+
+    # windeployqt: keep the build tree directly runnable (Qt DLLs + plugins).
+    get_filename_component(_qt_root "${Qt6_DIR}/../../.." ABSOLUTE)
+    get_filename_component(_sdl2_root "${SDL2_DIR}/.." ABSOLUTE)
+    find_program(WINDEPLOYQT_EXECUTABLE windeployqt HINTS "${_qt_root}/bin")
+    if(WINDEPLOYQT_EXECUTABLE)
+        add_custom_command(TARGET MatrixPlayer POST_BUILD
+            COMMAND "${WINDEPLOYQT_EXECUTABLE}" --release --no-translations
+                    --no-system-d3d-compiler --no-opengl-sw
+                    "$<TARGET_FILE:MatrixPlayer>"
+            COMMENT "Deploying Qt runtime with windeployqt")
+
+        # 生成可独立分发的目录，安装器直接复用该目录。
+        add_custom_target(deploy
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                    -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/deploy.ps1"
+                    -BuildDir "${CMAKE_BINARY_DIR}"
+                    -DistDir "${CMAKE_CURRENT_SOURCE_DIR}/dist/MatrixPlayer"
+                    -QtDir "${_qt_root}"
+                    -FfmpegBin "${FFMPEG_BIN_DIR}"
+                    -Sdl2Dir "${_sdl2_root}"
+            DEPENDS MatrixPlayer
+            COMMENT "Collecting standalone runtime into dist/MatrixPlayer")
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
+# Install
+# ---------------------------------------------------------------------------
+install(TARGETS MatrixPlayer
+    BUNDLE  DESTINATION .
+    RUNTIME DESTINATION bin
+)
+
+if(WIN32 AND _runtime_dlls)
+    install(FILES ${_runtime_dlls} DESTINATION bin)
+endif()
+
+# ---------------------------------------------------------------------------
+# macOS bundle info
+# ---------------------------------------------------------------------------
+set_target_properties(MatrixPlayer PROPERTIES
+    MACOSX_BUNDLE_BUNDLE_NAME "Matrix Player"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "com.matrixplayer.app"
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+)

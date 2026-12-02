@@ -1,0 +1,134 @@
+#pragma once
+
+#include "core/AudioPlayer.h"
+#include "core/Demuxer.h"
+#include "core/MediaClock.h"
+#include "core/MediaTypes.h"
+#include "core/SubtitleService.h"
+#include "core/VideoDecoder.h"
+
+#include <QElapsedTimer>
+#include <QImage>
+#include <QObject>
+#include <QString>
+#include <QTimer>
+
+class PlayerEngine : public QObject {
+    Q_OBJECT
+
+public:
+    enum class State {
+        Stopped,
+        Playing,
+        Paused,
+    };
+    Q_ENUM(State)
+
+    explicit PlayerEngine(QObject* parent = nullptr);
+    ~PlayerEngine() override;
+
+    bool open(const QString& path, qint64 startPositionMs = 0);
+    void stop();
+
+    void play();
+    void pause();
+    void togglePlayPause();
+
+    void seek(qint64 positionMs);
+
+    State state() const { return m_state; }
+    bool hasMedia() const { return m_demuxer.isOpen(); }
+    QString mediaPath() const { return m_path; }
+    MediaInfo mediaInfo() const { return m_info; }
+
+    qint64 positionMs() const { return m_positionMs; }
+    qint64 durationMs() const { return m_durationMs; }
+
+    double speed() const { return m_speed; }
+    void setSpeed(double speed);
+
+    int volume() const { return m_volume; }
+    void setVolume(int volume);
+    bool isMuted() const { return m_muted; }
+    void setMuted(bool muted);
+
+    void setAudioTrack(int streamIndex);
+    int currentAudioTrack() const { return m_audioTrackStream; }
+
+    void setSubtitleTrack(int index);
+    SubtitleService* subtitles() { return &m_subtitles; }
+
+    void setHardwareDecoding(bool enabled);
+    bool hardwareDecoding() const { return m_hwEnabled; }
+    bool isHardwareDecodingActive() const { return m_videoDecoder.isHardware(); }
+
+    void setPictureParams(int brightness, int contrast, int saturation);
+    int brightness() const { return m_brightness; }
+    int contrast() const { return m_contrast; }
+    int saturation() const { return m_saturation; }
+
+    QImage currentFrame() const { return m_lastFrame; }
+    double currentAspect() const { return m_lastAspect; }
+
+signals:
+    void mediaOpened(const MediaInfo& info);
+    void stateChanged(PlayerEngine::State state);
+    void positionChanged(qint64 positionMs);
+    void durationChanged(qint64 durationMs);
+    void videoFrameReady(const QImage& image, double aspect);
+    void volumeChanged(int volume);
+    void mutedChanged(bool muted);
+    void speedChanged(double speed);
+    void audioTrackChanged(int streamIndex);
+    void subtitleTracksChanged();
+    void subtitleTrackChanged(int index);
+    void pictureParamsChanged(int brightness, int contrast, int saturation);
+    void playbackFinished();
+    void warningOccurred(const QString& message);
+    void errorOccurred(const QString& message);
+
+private:
+    void onTick();
+    void presentDueFrames(double clockSeconds);
+    double masterClock();
+    void emitPosition(bool force = false);
+    void resetPlaybackState();
+    void checkFinished();
+
+    Demuxer m_demuxer;
+    AudioPlayer m_audio;
+    VideoDecoder m_videoDecoder;
+    VideoFrameQueue m_frames;
+    SubtitleService m_subtitles;
+    MediaClock m_videoClock;
+    QTimer m_tickTimer;
+
+    State m_state = State::Stopped;
+    QString m_path;
+    MediaInfo m_info;
+    qint64 m_durationMs = 0;
+    qint64 m_positionMs = 0;
+
+    bool m_hasVideo = false;
+    bool m_hasAudio = false;
+    int m_audioTrackStream = -1;
+
+    double m_speed = 1.0;
+    int m_volume = 100;
+    bool m_muted = false;
+    bool m_hwEnabled = true;
+
+    int m_brightness = 0;
+    int m_contrast = 0;
+    int m_saturation = 0;
+
+    QImage m_lastFrame;
+    double m_lastAspect = 16.0 / 9.0;
+    double m_lastPresentedPts = 0.0;
+
+    bool m_audioDrainedHandled = false;
+    bool m_finishedEmitted = false;
+
+    QElapsedTimer m_positionTimer;
+    int m_lastEmittedMs = -1;
+};

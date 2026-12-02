@@ -1,0 +1,34 @@
+2026-12-02 16:54:52,731 - aqt.main - INFO - installer 8580 aqtinstall(aqt) v3.3.0 on Python 3.14.10 [CPython MSC v.1942 64 bit (AMD64)]
+2026-12-02 16:54:52,732 - aqt.helper - DEBUG - helper 8580 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/Updates.xml.sha256
+2026-12-02 16:54:59,540 - aqt.helper - DEBUG - helper 8580 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtwebengine/683/msvc2022_64/Updates.xml.sha256
+2026-12-02 16:55:02,640 - aqt.archives - INFO - archives 8580 Found extension qtwebengine
+2026-12-02 16:55:02,640 - aqt.helper - DEBUG - helper 8580 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtpdf/683/msvc2022_64/Updates.xml.sha256
+2026-12-02 16:55:06,125 - aqt.archives - INFO - archives 8580 Found extension qtpdf
+2026-12-02 16:55:07,965 - aqt.helper - DEBUG - helper 40248 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z.sha256
+2026-12-02 16:55:11,330 - aqt.helper - INFO - helper 40248 Downloading qtbase...
+2026-12-02 16:55:11,331 - aqt.installer - DEBUG - installer 40248 Download URL: https://mirrors.tuna.tsinghua.edu.cn/qt/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-02 16:55:12,136 - aqt.helper - INFO - helper 40248 Downloading qtbase: attempt #2...
+2026-12-02 16:55:12,137 - aqt.installer - DEBUG - installer 40248 Download URL: https://mirrors.tuna.tsinghua.edu.cn/qt/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-02 16:55:12,918 - aqt.helper - INFO - helper 40248 Downloading qtbase: attempt #3...
+2026-12-02 16:55:12,918 - aqt.installer - DEBUG - installer 40248 Download URL: https://mirrors.tuna.tsinghua.edu.cn/qt/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-02 16:55:13,709 - aqt.helper - INFO - helper 40248 Downloading qtbase: attempt #4...
+2026-12-02 16:55:13,710 - aqt.installer - DEBUG - installer 40248 Download URL: https://mirrors.tuna.tsinghua.edu.cn/qt/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-02 16:55:14,525 - aqt.helper - INFO - helper 40248 Downloading qtbase: attempt #5...
+2026-12-02 16:55:14,526 - aqt.installer - DEBUG - installer 40248 Download URL: https://mirrors.tuna.tsinghua.edu.cn/qt/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-02 16:55:15,389 - aqt.installer - WARNING - installer 8580 Caught ArchiveChecksumError, terminating installer workers
+2026-12-02 16:55:15,405 - aqt.main - ERROR - installer 8580 Downloaded file 6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z is corrupted! Detect checksum error.
+Expect 41688269fac0565db956c66d9eecae777d16197e0c02cd81b88640c1f5d73d3f: https://mirrors.tuna.tsinghua.edu.cn/qt/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+Actual dc7cec13c141c9fe25cc6b5b52dd1f95a80cdfccd6794f217de1b8d4509e837e: qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-02 16:55:32,523 - aqt.main - INFO - installer 29276 aqtinstall(aqt) v3.3.0 on Python 3.14.10 [CPython MSC v.1942 64 bit (AMD64)]
+2026-12-02 16:55:32,526 - aqt.helper - DEBUG - helper 29276 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/Updates.xml.sha256
+2026-12-02 16:55:38,437 - aqt.helper - DEBUG - helper 29276 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtwebengine/683/msvc2022_64/Updates.xml.sha256
+2026-12-02 16:55:44,861 - aqt.archives - INFO - archives 29276 Found extension qtwebengine
+2026-12-02 16:55:44,862 - aqt.helper - DEBUG - helper 29276 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtpdf/683/msvc2022_64/Updates.xml.sha256
+2026-12-02 16:55:50,237 - aqt.archives - INFO - archives 29276 Found extension qtpdf
+2026-12-02 16:55:51,601 - aqt.helper - DEBUG - helper 8332 Attempt to download checksum at https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z.sha256
+2026-12-02 16:55:55,232 - aqt.helper - INFO - helper 8332 Downloading qtbase...
+2026-12-02 16:55:55,232 - aqt.installer - DEBUG - installer 8332 Download URL: https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-02 16:55:57,551 - aqt.helper - DEBUG - helper 8332 Asked to redirect(302) to: https://mirror.maeen.sa/qtproject/online/qtsdkrepository/windows_x86/desktop/qt6_683/qt6_683/qt.qt6.683.win64_msvc2022_64/6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z
+2026-12-02 16:55:57,552 - aqt.helper - INFO - helper 8332 Redirected: mirror.maeen.sa
+2026-12-02 16:57:50,646 - aqt.installer - WARNING - installer 29276 Caught ArchiveDownloadError, terminating installer workers
+2026-12-02 16:57:50,660 - aqt.main - ERROR - installer 29276 Download of 6.8.3-0-202503201308qtbase-Windows-Windows_11_23H2-MSVC2022-Windows-Windows_11_23H2-X86_64.7z has error: HTTPSConnectionPool(host='mirror.maeen.sa', port=443): Read timed out.
