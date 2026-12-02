@@ -15,7 +15,7 @@ SetCompressorDictSize 64
 
 !define APP_NAME "矩阵播放器"
 !define APP_NAME_EN "MatrixPlayer"
-!define APP_VERSION "1.0.0"
+!define APP_VERSION "1.0.1"
 !define APP_PUBLISHER "MatrixPlayer Project"
 !define APP_EXE "MatrixPlayer.exe"
 !define SOURCE_DIR "..\dist\MatrixPlayer"
@@ -25,7 +25,7 @@ OutFile "..\dist\MatrixPlayer-Setup-${APP_VERSION}.exe"
 InstallDir "$PROGRAMFILES64\MatrixPlayer"
 RequestExecutionLevel user
 
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.0.1.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "FileDescription" "${APP_NAME} 安装程序"
 VIAddVersionKey "FileVersion" "${APP_VERSION}"

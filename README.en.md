@@ -51,13 +51,17 @@ A cross-platform local video player built with **Qt 6 QWidget + FFmpeg + SDL2 + 
 
 ## Screenshots
 
-| Intro | Main window |
+| Main window | Playing |
 | --- | --- |
-| ![Intro](screenshots/intro_final.png) | ![Main](screenshots/home_final.png) |
+| ![Main](screenshots/main.png) | ![Playing](screenshots/playing.png) |
 
-| Playing | Collapsed playlist |
+| Playlist expanded | Playlist collapsed |
 | --- | --- |
-| ![Playing](screenshots/playing_final.png) | ![Collapsed](screenshots/playlist_collapsed.png) |
+| ![Playlist expanded](screenshots/playlist.png) | ![Playlist collapsed](screenshots/playlist-collapsed.png) |
+
+| Full screen | Open file dialog |
+| --- | --- |
+| ![Full screen](screenshots/fullscreen.png) | ![Open file](screenshots/open-file.png) |
 
 ## Architecture
 
@@ -343,12 +347,12 @@ The installer consists of `installer/MatrixPlayer.nsi` and the custom Qt install
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ```
 
-The script builds and deploys `dist\MatrixPlayer`, builds the custom installer UI with windeployqt, then produces `dist\MatrixPlayer-Setup-1.0.0.exe` with NSIS.
+The script builds and deploys `dist\MatrixPlayer`, builds the custom installer UI with windeployqt, then produces `dist\MatrixPlayer-Setup-1.0.1.exe` with NSIS.
 
 - The whole UI is custom-painted: dark panel, logo, rounded corners, custom title bar and buttons, with no native Windows wizard controls. It is a single page (description + version + one Install button), followed by a progress page and a finish page with a launch button.
 - Default target is `$PROGRAMFILES64\MatrixPlayer`; without admin rights it falls back to `$LOCALAPPDATA\MatrixPlayer`, while an explicit `/D=` target is respected.
 - Creates desktop and start-menu shortcuts and ships an uninstaller.
-- Silent install is supported: `MatrixPlayer-Setup-1.0.0.exe /S` (optionally `/D=target`).
+- Silent install is supported: `MatrixPlayer-Setup-1.0.1.exe /S` (optionally `/D=target`).
 
 ## Packaging notes
 

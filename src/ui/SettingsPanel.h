@@ -34,6 +34,7 @@ private:
                            const QString& suffix, int* currentValue,
                            const std::function<void(int)>& onChange);
     QWidget* makeSectionTitle(const QString& text);
+    void appendAbout();
     void updateColorButtons();
 
     QVBoxLayout* m_content = nullptr;

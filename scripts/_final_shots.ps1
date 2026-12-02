@@ -4,11 +4,12 @@ Add-Type @"
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
-public class FS {
+public class FS2 {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, UIntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -24,7 +25,6 @@ public class FS {
 $exe = "d:\Pocs\MatrixPlayer\build\MatrixPlayer.exe"
 $dir = "d:\Pocs\MatrixPlayer\screenshots"
 $reg = "HKCU:\Software\MatrixPlayer\MatrixPlayer"
-$sh = New-Object -ComObject WScript.Shell
 
 function Set-Playlist() {
   if (!(Test-Path "$reg\playlist")) { New-Item -Path "$reg\playlist" | Out-Null }
@@ -34,35 +34,40 @@ function Set-Playlist() {
   Set-ItemProperty -Path "$reg\playlist" -Name current -Value 0 -Type DWord
   Set-ItemProperty -Path "$reg\playlist" -Name lastFile -Value $f[0] -Type String
 }
+function Clear-Playlist() {
+  Set-ItemProperty -Path "$reg\playlist" -Name files -Value @("") -Type MultiString
+  Set-ItemProperty -Path "$reg\playlist" -Name current -Value 0 -Type DWord
+  Set-ItemProperty -Path "$reg\playlist" -Name lastFile -Value "" -Type String
+}
 function Set-Ui($c) {
   Set-ItemProperty -Path "$reg\ui" -Name playlistCollapsed -Value $c -Type String
   Set-ItemProperty -Path "$reg\ui" -Name playlistVisible -Value "true" -Type String
 }
 function Force($h) {
   for ($i = 0; $i -lt 6; $i++) {
-    [FS]::ShowWindow($h, 9) | Out-Null
-    [FS]::SwitchToThisWindow($h, $true)
-    $fg = [FS]::GetForegroundWindow()
+    [FS2]::ShowWindow($h, 9) | Out-Null
+    [FS2]::SwitchToThisWindow($h, $true)
+    $fg = [FS2]::GetForegroundWindow()
     $dummy = 0
-    $tid = [FS]::GetWindowThreadProcessId($fg, [ref]$dummy)
-    $cur = [FS]::GetCurrentThreadId()
-    [FS]::AttachThreadInput($cur, $tid, $true) | Out-Null
-    [FS]::BringWindowToTop($h) | Out-Null
-    [FS]::SetForegroundWindow($h) | Out-Null
-    [FS]::AttachThreadInput($cur, $tid, $false) | Out-Null
+    $tid = [FS2]::GetWindowThreadProcessId($fg, [ref]$dummy)
+    $cur = [FS2]::GetCurrentThreadId()
+    [FS2]::AttachThreadInput($cur, $tid, $true) | Out-Null
+    [FS2]::BringWindowToTop($h) | Out-Null
+    [FS2]::SetForegroundWindow($h) | Out-Null
+    [FS2]::AttachThreadInput($cur, $tid, $false) | Out-Null
     Start-Sleep -Milliseconds 400
-    if ([FS]::GetForegroundWindow() -eq $h) { return $true }
+    if ([FS2]::GetForegroundWindow() -eq $h) { return $true }
   }
   return $false
 }
 function Rect($h) {
-  $r = New-Object FS+RECT
-  [FS]::GetWindowRect($h, [ref]$r) | Out-Null
+  $r = New-Object FS2+RECT
+  [FS2]::GetWindowRect($h, [ref]$r) | Out-Null
   return $r
 }
 function Title($h) {
   $sb = New-Object System.Text.StringBuilder 256
-  [FS]::GetWindowText($h, $sb, 256) | Out-Null
+  [FS2]::GetWindowText($h, $sb, 256) | Out-Null
   return $sb.ToString()
 }
 function Cap($h, $name) {
@@ -75,47 +80,57 @@ function Cap($h, $name) {
   $g.Dispose(); $bmp.Dispose()
   Write-Output "SHOT $name ${w}x${ht}"
 }
+function TapKey($vk) {
+  [FS2]::keybd_event($vk, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 40
+  [FS2]::keybd_event($vk, 0, 2, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 200
+}
 function Click($x, $y) {
-  [FS]::SetCursorPos($x, $y) | Out-Null
-  Start-Sleep -Milliseconds 450
-  [FS]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero)
-  [FS]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
+  [FS2]::SetCursorPos($x, $y) | Out-Null
+  Start-Sleep -Milliseconds 350
+  [FS2]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero)
+  [FS2]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
+}
+function DblClick($x, $y) {
+  Click $x $y
+  Start-Sleep -Milliseconds 350
+  Click $x $y
+  Start-Sleep -Milliseconds 60
+  Click $x $y
 }
 
 Set-Playlist
 Set-Ui "false"
-
 $p = Start-Process $exe -PassThru
 Start-Sleep -Seconds 5
 $p.Refresh(); $h = $p.MainWindowHandle
-[FS]::SetWindowPos($h,[IntPtr](-1),0,0,0,0,3)|Out-Null
-$ok = Force $h
-Write-Output "FOCUS1=$ok"
+[FS2]::SetWindowPos($h,[IntPtr](-1),0,0,0,0,3)|Out-Null
+Write-Output "FOCUS1=$(Force $h)"
 $r = Rect $h
 
-# 双击第一行
-[FS]::SetCursorPos($r.R-100, $r.T+126) | Out-Null
-Start-Sleep -Milliseconds 400
-[FS]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero)
-[FS]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
-Start-Sleep -Milliseconds 120
-[FS]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero)
-[FS]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
-Start-Sleep -Seconds 6
+# 播放
+DblClick ($r.R-100) ($r.T+126)
+Start-Sleep -Seconds 5
+if ((Title $h) -eq "MatrixPlayer") {
+  Write-Output "RETRY_PLAY"
+  DblClick ($r.R-100) ($r.T+126)
+  Start-Sleep -Seconds 5
+}
 Write-Output "TITLE=$(Title $h)"
-[FS]::SetCursorPos($r.L+300,$r.T+300)|Out-Null
+[FS2]::SetCursorPos($r.L+300,$r.T+300)|Out-Null
 Start-Sleep -Milliseconds 700
 Cap $h "playing.png"
 
 # 全屏
 Force $h | Out-Null
-$sh.SendKeys("f")
+TapKey 0x46
 Start-Sleep -Milliseconds 2200
 $r = Rect $h
-[FS]::SetCursorPos(960,1030)|Out-Null
+[FS2]::SetCursorPos(960,1030)|Out-Null
 Start-Sleep -Milliseconds 500
 Cap $h "fullscreen.png"
-$sh.SendKeys("{ESC}")
+TapKey 0x1B
 Start-Sleep -Milliseconds 1400
 
 # 折叠
@@ -124,33 +139,34 @@ Force $h | Out-Null
 Click ($r.R-320-15) ($r.T+[int](($r.B-$r.T)/2))
 Start-Sleep -Milliseconds 900
 Write-Output "COLLAPSED_REG=$((Get-ItemProperty -Path "$reg\ui").playlistCollapsed)"
-[FS]::SetCursorPos($r.L+300,$r.T+300)|Out-Null
+[FS2]::SetCursorPos($r.L+300,$r.T+300)|Out-Null
 Start-Sleep -Milliseconds 600
 Cap $h "playlist-collapsed.png"
 
-# 打开文件对话框
+# 打开文件对话框 Ctrl+O
 Force $h | Out-Null
-$sh.SendKeys("^o")
+[FS2]::keybd_event(0x11,0,0,[UIntPtr]::Zero)
+TapKey 0x4F
+[FS2]::keybd_event(0x11,0,2,[UIntPtr]::Zero)
 Start-Sleep -Milliseconds 1600
-$dlg = [FS]::GetForegroundWindow()
-Write-Output "DIALOG_TITLE=$(Title $dlg)"
+$dlg = [FS2]::GetForegroundWindow()
 Cap $dlg "open-file.png"
-$sh.SendKeys("{ESC}")
+[FS2]::keybd_event(0x1B,0,0,[UIntPtr]::Zero)
+[FS2]::keybd_event(0x1B,0,2,[UIntPtr]::Zero)
 Start-Sleep -Milliseconds 500
 Stop-Process -Id $p.Id -Force
 Start-Sleep -Milliseconds 1200
 
-# 空列表
-Remove-Item -Path "$reg\playlist" -Recurse -Force
-Write-Output "KEY_GONE=$(-not (Test-Path "$reg\playlist"))"
+# 空列表：置空文件列表
+Clear-Playlist
+Set-Ui "false"
 $p2 = Start-Process $exe -PassThru
 Start-Sleep -Seconds 5
 $p2.Refresh(); $h2 = $p2.MainWindowHandle
-[FS]::SetWindowPos($h2,[IntPtr](-1),0,0,0,0,3)|Out-Null
-$ok2 = Force $h2
-Write-Output "FOCUS2=$ok2 TITLE2=$(Title $h2)"
+[FS2]::SetWindowPos($h2,[IntPtr](-1),0,0,0,0,3)|Out-Null
+Write-Output "FOCUS2=$(Force $h2)"
 $r2 = Rect $h2
-[FS]::SetCursorPos($r2.L+[int](($r2.R-$r2.L)/2),$r2.T+[int](($r2.B-$r2.T)/2))|Out-Null
+[FS2]::SetCursorPos($r2.L+[int](($r2.R-$r2.L)/2),$r2.T+[int](($r2.B-$r2.T)/2))|Out-Null
 Start-Sleep -Milliseconds 800
 Cap $h2 "main.png"
 Stop-Process -Id $p2.Id -Force

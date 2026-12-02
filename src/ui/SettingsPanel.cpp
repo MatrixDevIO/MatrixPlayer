@@ -3,6 +3,7 @@
 #include "ui/IconButton.h"
 #include "ui/Theme.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -41,8 +42,7 @@ SettingsPanel::SettingsPanel(QWidget* parent)
     setFixedWidth(300);
 }
 
-void SettingsPanel::clearContent()
-{
+void SettingsPanel::clearContent(){
     while (QLayoutItem* item = m_content->takeAt(0)) {
         if (QWidget* widget = item->widget()) {
             widget->hide();
@@ -53,8 +53,7 @@ void SettingsPanel::clearContent()
     m_colorButtons.clear();
 }
 
-QWidget* SettingsPanel::makeSectionTitle(const QString& text)
-{
+QWidget* SettingsPanel::makeSectionTitle(const QString& text){
     auto* header = new QWidget(this);
     auto* layout = new QHBoxLayout(header);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -68,6 +67,18 @@ QWidget* SettingsPanel::makeSectionTitle(const QString& text)
     layout->addStretch(1);
     layout->addWidget(close);
     return header;
+}
+
+void SettingsPanel::appendAbout()
+{
+    m_content->addSpacing(6);
+    auto* about = new QLabel(
+        QStringLiteral("MatrixPlayer %1 · Qt %2")
+            .arg(QApplication::applicationVersion(), QString::fromLatin1(qVersion())),
+        this);
+    about->setObjectName(QStringLiteral("panelHint"));
+    about->setAlignment(Qt::AlignCenter);
+    m_content->addWidget(about);
 }
 
 QWidget* SettingsPanel::makeSliderRow(const QString& label, int minimum, int maximum,
@@ -142,6 +153,7 @@ void SettingsPanel::showPicture(const QPoint& anchor, int brightness, int contra
     });
     m_content->addWidget(reset, 0, Qt::AlignRight);
 
+    appendAbout();
     positionPanel(anchor);
 }
 
@@ -255,6 +267,7 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
     m_content->addWidget(overrideBox);
 
     updateColorButtons();
+    appendAbout();
     positionPanel(anchor);
 }
 
@@ -281,6 +294,7 @@ void SettingsPanel::showGeneral(const QPoint& anchor, bool hardware, bool showIn
     hint->setWordWrap(true);
     m_content->addWidget(hint);
 
+    appendAbout();
     positionPanel(anchor);
 }
 

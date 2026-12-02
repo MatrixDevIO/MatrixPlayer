@@ -5,6 +5,7 @@
 #include "ui/Theme.h"
 
 #include <QFontMetrics>
+#include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLinearGradient>
@@ -46,6 +47,13 @@ TitleBar::TitleBar(QWidget* parent)
         "letter-spacing: 2px;"));
     brandLayout->addWidget(mark);
     brandLayout->addWidget(brandLabel);
+
+    auto* versionLabel =
+        new QLabel(QStringLiteral("v%1").arg(QCoreApplication::applicationVersion()), brand);
+    versionLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    versionLabel->setStyleSheet(
+        QStringLiteral("color: rgba(190,197,214,120); font-size: 10px; font-weight: 600;"));
+    brandLayout->addWidget(versionLabel);
 
     layout->addWidget(brand);
     layout->addStretch(1);

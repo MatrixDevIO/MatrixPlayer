@@ -51,13 +51,17 @@
 
 ## 界面截图
 
-| 开场 | 主界面 |
+| 主界面 | 播放中 |
 | --- | --- |
-| ![开场](screenshots/intro_final.png) | ![主界面](screenshots/home_final.png) |
+| ![主界面](screenshots/main.png) | ![播放中](screenshots/playing.png) |
 
-| 播放中 | 播放列表折叠 |
+| 播放列表展开 | 播放列表折叠 |
 | --- | --- |
-| ![播放中](screenshots/playing_final.png) | ![折叠](screenshots/playlist_collapsed.png) |
+| ![播放列表展开](screenshots/playlist.png) | ![播放列表折叠](screenshots/playlist-collapsed.png) |
+
+| 全屏 | 打开文件 |
+| --- | --- |
+| ![全屏](screenshots/fullscreen.png) | ![打开文件](screenshots/open-file.png) |
 
 ## 技术架构
 
@@ -350,12 +354,12 @@ cmake --build build --target deploy
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ```
 
-流程：构建并部署 `dist\MatrixPlayer` → 构建 Qt 自绘安装器并 windeployqt → 用 NSIS 生成 `dist\MatrixPlayer-Setup-1.0.0.exe`。
+流程：构建并部署 `dist\MatrixPlayer` → 构建 Qt 自绘安装器并 windeployqt → 用 NSIS 生成 `dist\MatrixPlayer-Setup-1.0.1.exe`。
 
 - 安装界面完全自绘：暗色面板、Logo、圆角、自绘标题栏与按钮，无任何 Windows 原生向导控件；单页布局（软件简介 + 版本号 + 一个“安装”按钮），进度页显示百分比与进度条，完成页可一键启动。
 - 默认安装目录 `$PROGRAMFILES64\MatrixPlayer`；普通用户权限不足时回退到 `$LOCALAPPDATA\MatrixPlayer`，显式 `/D=` 指定其他目录时保持用户选择。
 - 创建桌面与开始菜单快捷方式，附带卸载程序。
-- 支持静默安装：`MatrixPlayer-Setup-1.0.0.exe /S`（可加 `/D=目标目录`）。
+- 支持静默安装：`MatrixPlayer-Setup-1.0.1.exe /S`（可加 `/D=目标目录`）。
 
 ## 打包注意事项
 
