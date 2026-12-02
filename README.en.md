@@ -14,33 +14,40 @@ A cross-platform local video player built with **Qt 6 QWidget + FFmpeg + SDL2 + 
 - [Playback, pause, seek and resume](#playback-pause-seek-and-resume)
 - [Hardware decoding and fallback](#hardware-decoding-and-fallback)
 - [Subtitles](#subtitles)
+- [Overlay control bar and playlist](#overlay-control-bar-and-playlist)
+- [Custom open-file dialog](#custom-open-file-dialog)
+- [Window dragging, resizing and maximize](#window-dragging-resizing-and-maximize)
+- [Keyboard shortcuts](#keyboard-shortcuts)
 - [Live wallpaper mode](#live-wallpaper-mode)
 - [Intro animation and brand logo](#intro-animation-and-brand-logo)
 - [High DPI and language](#high-dpi-and-language)
 - [Dependencies](#dependencies)
 - [Building](#building)
+- [qmake project](#qmake-project)
 - [Running and deployment](#running-and-deployment)
+- [NSIS installer](#nsis-installer)
 - [Packaging notes](#packaging-notes)
+- [Not implemented yet](#not-implemented-yet)
 - [License](#license)
 
 ## Features
 
 - Play / pause / stop, seek by dragging the progress bar, volume, mute, fullscreen, window resize
 - 0.25× – 4× speed; audio is resampled through `SDL_AudioStream` to stay in sync
-- Open a single file, drag & drop, scan a folder into a playlist, previous / next, loop modes
+- Open a single file, drag & drop, scan a folder into a playlist (optional recursion), previous / next
+- Playlist panel (“视频列表 · count”): add file / add folder, sorting, five play modes (sequential / list loop / single loop / single play / random), clear; a vertical collapse handle on the left edge with persisted state
+- Fully custom dark “Open Video” dialog: places sidebar, breadcrumb, file list, type filter, multi-select, folder mode
 - Playback position persisted with QSettings and resumed when the same file is reopened
 - SRT / ASS subtitles with font size, color, vertical offset and toggle
 - MKV multi-audio-track detection and switching
-- Save the current frame as PNG
+- Save the current frame as PNG (`S`)
 - Brightness, contrast and saturation adjustments (applied live in the OpenGL fragment shader)
 - Hardware decoding preferred (Windows D3D11VA / DXVA2, macOS VideoToolbox, Linux VAAPI), automatic software fallback
-- Frameless window: drag by title bar / video area, double-click title bar to maximize / restore, resize from edges
-- Fixed bottom control bar that never covers the video; video is letterboxed; collapsible playlist
-- Controls auto-hide after inactivity; in fullscreen the video fills the screen once hidden
-- Brand intro animation (skippable), unified vector logo and application icon
-- Windows live wallpaper (Progman / WorkerW)
-
-> Network streaming, torrent streaming and recording / GIF export are planned for later versions; this document is updated together with the implementation.
+- Frameless window: drag by title bar / top empty area / video area; resize from all edges and corners; maximize remembers and restores the exact geometry
+- Overlay control bar: video fills the whole area behind a transparent floating toolbar that fades out while playing and reappears on mouse movement; the play/pause button has no background, only a white icon with a faint circular hover highlight
+- Brand intro animation: disabled by default, can be enabled in settings and is still skippable when enabled
+- Windows live wallpaper (Progman / WorkerW), exit via tray or `Ctrl+Alt+W`
+- Built-in shortcut list (context menu / settings) following QQ Player key bindings
 
 ## Screenshots
 
@@ -153,6 +160,64 @@ Core principle: **when audio is present, the audio playback position is the mast
 - Font size, color, vertical position and visibility are adjustable from the subtitle menu; positions are computed as a ratio of the video area so they stay aligned after resizing and letterboxing.
 - Embedded subtitle tracks are scanned in the background when media is opened and added to the subtitle menu.
 
+## Overlay control bar and playlist
+
+- **Overlay layout**: the video render area fills the window to the bottom edge; the control bar is a transparent floating layer above the picture. When the playlist is expanded the bar narrows so it never sits underneath the panel.
+- **Auto-hide**: while playing, the bar fades out after ~2.5 s of inactivity and reappears on mouse movement; in fullscreen the cursor is hidden too, and the fixed layout returns after exiting fullscreen.
+- **Stacking**: playlist > control bar > subtitles > toast. Subtitles are raised above the bar so a translucent toolbar never hides them.
+- **Play/pause button**: no background, a white play/pause glyph at 24 px; hovering shows only a subtle 6% white circular highlight.
+- **Playlist panel**:
+  - Title shows “视频列表 · count”, updated live on add / clear.
+  - Header buttons: add (menu with add file / add folder), sort (name ascending / descending, natural order), play mode (sequential / list loop / single loop / single play / random, current mode checked in the menu), clear.
+  - A 30×96 collapse handle is vertically centred on the left edge; when expanded the arrow points outward, is semi-transparent by default and brightens on hover; when collapsed the arrow points inward and the handle stays hidden until the mouse enters the window.
+  - Collapsed state is persisted in QSettings (`ui/playlistCollapsed`); collapsing/expanding animates the width over 200 ms and the video area reclaims the space.
+  - Rows paint an opaque background and exclusive normal / hover / playing states, so there is no text ghosting or scroll residue.
+
+## Custom open-file dialog
+
+`FileDialog` replaces `QFileDialog` entirely — frameless, dark and rounded:
+
+- Custom title bar with drag and close.
+- Places sidebar: Desktop / Downloads / Videos / Home / drives, line icons and a rounded selection block, 44 px row height.
+- Breadcrumb pills: click any level to jump; deep paths collapse to “first … last three” so pills never overlap; the `↑` button goes up (Backspace).
+- File list: custom delegate with a fixed 44 px row height (integer DPI conversion, `sizeHint` matching `gridSize`), 14 px title and 12 px secondary text; uniform line icons for folders and videos; light hover highlight, purple outlined selection; thin scrollbar.
+- Type filter, multi-select, double-click to enter a folder, Enter to confirm, `Ctrl+A` to select all; empty folders show “此文件夹没有可用的视频文件”.
+- “选择文件夹” switches to folder mode; confirming scans all videos in that folder into the playlist (optionally recursive) and sorts them naturally by file name.
+
+## Window dragging, resizing and maximize
+
+- **Dragging**: one path for frameless windows — pressing on the title bar, the top empty area or the video picture records the global cursor position and frame geometry; moving beyond 4 px moves the window via global-coordinate deltas. Video-area events are routed through the main window event filter, and a pending click is cancelled after a drag so playback is not paused accidentally.
+- **Resizing**: 9 px hot zones on all edges and corners, with `SizeFDiagCursor` / `SizeBDiagCursor` on corners, handled by `QWindow::startSystemResize`.
+- **Maximize / restore**: the latest normal geometry is recorded continuously; restoring returns to the exact previous position and size; dragging while maximized restores first and then follows the cursor proportionally; fullscreen and maximized states never contaminate each other; high-DPI and multi-monitor setups use global coordinates and available screen bounds.
+- **Double-clicking the title bar** toggles maximize / restore.
+
+## Keyboard shortcuts
+
+QQ Player key bindings; key auto-repeat is ignored inside the video window and IME interception is avoided. The full list is available from the context menu / settings.
+
+| Key | Action |
+| --- | --- |
+| Space | Play / pause |
+| ← / → | Seek back / forward 5 s |
+| Shift+← / Shift+→ | Seek back / forward 30 s |
+| ↑ / ↓ | Volume +5% / −5% |
+| M | Toggle mute |
+| F / double-click picture | Toggle fullscreen |
+| Esc | Exit fullscreen / close overlays |
+| Ctrl+O | Open file |
+| Ctrl+F | Open folder |
+| Ctrl+V | Paste a network URL |
+| Ctrl+L | Show / hide playlist |
+| Ctrl+0 | Reset speed to 1.0× |
+| [ / ] | Slower / faster |
+| N / PageDown | Next item |
+| P / PageUp | Previous item |
+| S | Save a PNG screenshot |
+| Delete | Stop playback |
+| Wheel | Volume |
+| Ctrl+Wheel | Seek |
+| Ctrl+Alt+W | Exit live wallpaper (global hotkey) |
+
 ## Live wallpaper mode
 
 Windows only:
@@ -167,7 +232,8 @@ Windows only:
 ## Intro animation and brand logo
 
 - `BrandLogo` draws the hexagonal “matrix prism” and gradient play core with QPainter vectors; the same drawing code is used for the window icon, title bar, empty state and intro.
-- `IntroScreen` is a 5.4-second QPainter timeline: particle convergence, logo rotation/scaling, letter-by-letter title, subtitle, light sweep and progress line; click, Esc, Space or Enter skips it. It plays automatically at startup and then reveals the main window.
+- `IntroScreen` is a 5.4-second QPainter timeline: particle convergence, logo rotation/scaling, letter-by-letter title, subtitle, light sweep and progress line; click, Esc, Space or Enter skips it.
+- **Disabled by default**: the `ui/showIntro` setting (default `false`) decides whether the intro plays at startup; when enabled it plays in full and can still be skipped.
 - Intro text comes from `I18n`, defaulting to Simplified Chinese (矩阵播放器 / 沉浸·本地·纯粹播放 / 跳过); English can be selected from the context menu or with `--lang en`. The logo graphics do not change with language.
 
 ## High DPI and language
@@ -229,6 +295,16 @@ cmake --build build
 # macOS: macdeployqt build/MatrixPlayer.app
 ```
 
+## qmake project
+
+`MatrixPlayer.pro` mirrors the CMake build and opens directly in Qt Creator:
+
+- includes every `src` source/header plus `resources/resources.qrc`;
+- dependency paths come from `FFMPEG_ROOT` and `SDL2_ROOT` (defaults `D:/Pocs/ffmpeg` and `D:/Pocs/_deps/SDL2`);
+- Windows links FFmpeg and SDL2 plus `user32/gdi32/shell32/winmm/ole32`; macOS adds VideoToolbox / CoreMedia frameworks; Linux uses system `-lav*` and `-lSDL2`;
+- output goes to `bin/`; after linking the FFmpeg/SDL2 DLLs are copied and `windeployqt` runs;
+- verified with `qmake MatrixPlayer.pro && nmake release`.
+
 ## Running and deployment
 
 Run directly:
@@ -259,15 +335,38 @@ The script:
 
 Afterwards `dist\MatrixPlayer\MatrixPlayer.exe` starts with a **PATH that contains neither Qt nor the FFmpeg development directory**; this has been verified.
 
+## NSIS installer
+
+The installer consists of `installer/MatrixPlayer.nsi` and the custom Qt installer UI in `installer/setupui`. Build both with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
+```
+
+The script builds and deploys `dist\MatrixPlayer`, builds the custom installer UI with windeployqt, then produces `dist\MatrixPlayer-Setup-1.0.0.exe` with NSIS.
+
+- The whole UI is custom-painted: dark panel, logo, rounded corners, custom title bar and buttons, with no native Windows wizard controls. It is a single page (description + version + one Install button), followed by a progress page and a finish page with a launch button.
+- Default target is `$PROGRAMFILES64\MatrixPlayer`; without admin rights it falls back to `$LOCALAPPDATA\MatrixPlayer`, while an explicit `/D=` target is respected.
+- Creates desktop and start-menu shortcuts and ships an uninstaller.
+- Silent install is supported: `MatrixPlayer-Setup-1.0.0.exe /S` (optionally `/D=target`).
+
 ## Packaging notes
 
 - **Qt platform plugin**: `platforms\qwindows.dll` is mandatory, otherwise you get “could not find or load the Qt platform plugin windows”. `windeployqt` handles it automatically; when copying DLLs manually, do not copy only `Qt6Core.dll`.
 - **FFmpeg DLL versions**: the exe links against `avcodec-63 / avformat-63 / avutil-61 / swscale-10 / swresample-7`; ship DLLs from the same build and never mix other major versions.
 - **MSVC runtime**: on machines without the VC++ 2015-2022 Redistributable, ship `vc_redist.x64.exe` (already copied by windeployqt) or install it silently from the installer.
 - **License**: this project is GPLv3; the bundled FFmpeg is a GPL build, so distribute the license text and a way to obtain the corresponding sources.
-- **Installer**: use custom dark pages in Inno Setup / NSIS, package the whole `dist\MatrixPlayer` directory and create desktop / start menu shortcuts plus an uninstaller.
+- **Installer**: use `installer/MatrixPlayer.nsi` with the custom `installer/setupui` UI, package the whole `dist\MatrixPlayer` folder and create desktop / start-menu shortcuts plus an uninstaller; entry point is `scripts/build_installer.ps1`.
 - **Code signing**: sign the exe and installer before distributing to avoid SmartScreen warnings.
 - **Do not ship** development `include/`, `lib/` or PDBs (unless debug symbols are needed); keep only runtime DLLs and plugin directories.
+
+## Not implemented yet
+
+The following are not available and are not claimed as supported:
+
+- Recording playback to a file or exporting GIFs;
+- BitTorrent / magnet streaming;
+- Network playback only covers direct URLs opened through FFmpeg (`Ctrl+V`); no P2P or full streaming protocol stack.
 
 ## License
 

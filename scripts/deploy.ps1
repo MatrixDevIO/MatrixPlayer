@@ -83,7 +83,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 文档与许可证一并放入发布目录。
-foreach ($name in @('README.md', 'LICENSE')) {
+foreach ($name in @('README.md', 'README.en.md', 'LICENSE')) {
     $source = Join-Path (Join-Path $PSScriptRoot '..') $name
     if (Test-Path $source) {
         Copy-Item $source $DistDir -Force

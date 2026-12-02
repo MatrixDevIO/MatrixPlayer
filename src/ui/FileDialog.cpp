@@ -532,22 +532,22 @@ void FileDialog::rebuildBreadcrumb()
     if (!layout)
         return;
     while (QLayoutItem* child = layout->takeAt(0)) {
-        if (child->widget())
-            child->widget()->deleteLater();
+        if (QWidget* widget = child->widget()) {
+            // 先隐藏并脱离父级，避免 deleteLater 生效前旧胶囊与新手柄重叠绘制。
+            widget->hide();
+            widget->setParent(nullptr);
+            widget->deleteLater();
+        }
         delete child;
     }
-
-    const auto pillStyle =
-        QStringLiteral("QPushButton{background:transparent;border:none;color:#C8D0DE;"
-                       "padding:0 8px;font-size:12px;height:34px;text-align:left;}"
-                       "QPushButton:hover{background:rgba(255,255,255,16);color:white;"
-                       "border-radius:8px;}");
 
     QStringList parts = QDir::toNativeSeparators(m_currentDir).split(QLatin1Char('\\'),
                                                                     Qt::SkipEmptyParts);
     if (m_currentDir.startsWith(QLatin1Char('/')))
         parts = m_currentDir.split(QLatin1Char('/'), Qt::SkipEmptyParts);
 
+    // 逐级累积出每个分段的完整路径
+    QList<QPair<QString, QString>> crumbs; // 显示文本 / 目标路径
     QString built;
     for (int i = 0; i < parts.size(); ++i) {
         if (i > 0)
@@ -557,18 +557,47 @@ void FileDialog::rebuildBreadcrumb()
         if (!target.isEmpty() && target.at(0).isLetter() && target.size() >= 2
             && target.at(1) == QLatin1Char(':'))
             target += QLatin1Char('/');
-        auto* pill = new QPushButton(parts.at(i), m_breadcrumb);
+        crumbs.append({ parts.at(i), target });
+    }
+
+    // 路径过深时保留首段 + 省略号 + 最后 3 段，避免胶囊互相挤压重叠。
+    QList<QPair<QString, QString>> visible;
+    int ellipsisIndex = -1;
+    if (crumbs.size() > 5) {
+        visible.append(crumbs.first());
+        visible.append({ QStringLiteral("…"), crumbs.at(crumbs.size() - 4).second });
+        ellipsisIndex = 1;
+        for (int i = crumbs.size() - 3; i < crumbs.size(); ++i)
+            visible.append(crumbs.at(i));
+    } else {
+        visible = crumbs;
+    }
+
+    const QFontMetrics fm(m_breadcrumb->font());
+    const auto pillStyle =
+        QStringLiteral("QPushButton{background:transparent;border:none;color:#C8D0DE;"
+                       "padding:0 6px;font-size:12px;height:34px;}"
+                       "QPushButton:hover{background:rgba(255,255,255,16);color:white;"
+                       "border-radius:8px;}");
+
+    for (int i = 0; i < visible.size(); ++i) {
+        const QString text = visible.at(i).first;
+        const QString path = visible.at(i).second;
+        auto* pill = new QPushButton(text, m_breadcrumb);
         pill->setCursor(Qt::PointingHandCursor);
         pill->setStyleSheet(pillStyle);
-        const QString path = target;
+        const int maxWidth = 180;
+        pill->setFixedWidth(qMin(fm.horizontalAdvance(text) + 20, maxWidth));
+        pill->setToolTip(path);
         connect(pill, &QPushButton::clicked, this, [this, path] { navigateTo(path); });
         layout->addWidget(pill);
-        if (i < parts.size() - 1) {
+        if (i < visible.size() - 1) {
             auto* sep = new QLabel(QStringLiteral("›"), m_breadcrumb);
             sep->setStyleSheet(QStringLiteral("color:rgba(255,255,255,60);font-size:12px;"));
             layout->addWidget(sep);
         }
     }
+    Q_UNUSED(ellipsisIndex);
     layout->addStretch(1);
 }
 
