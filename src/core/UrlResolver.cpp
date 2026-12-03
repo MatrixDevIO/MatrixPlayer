@@ -292,8 +292,9 @@ bool isTencentAlbumUrl(const QString& pageUrl)
     const QUrl url(pageUrl);
     if (!isTencentHost(url.host()))
         return false;
+    // 专辑页有两种写法：/x/cover/<cid>.html 和 /x/cover/<cid>/<vid>.html。
     static const QRegularExpression albumRe(
-        QStringLiteral("^/x/(?:m/)?cover/[0-9A-Za-z]+\\.html$"),
+        QStringLiteral("^/x/(?:m/)?cover/[0-9A-Za-z]+(?:/[0-9A-Za-z]+)?\\.html$"),
         QRegularExpression::CaseInsensitiveOption);
     return albumRe.match(url.path()).hasMatch();
 }
@@ -363,11 +364,21 @@ QStringList tencentEpisodeIdsFromHtml(const QString& html)
     return ids;
 }
 
+// 专辑页里的 "episode_all":"24"：正片集数。video_ids 末尾常跟着彩蛋/预告，
+// 按这个数字截断就能只留正片。
+int tencentEpisodeTotalFromHtml(const QString& html)
+{
+    static const QRegularExpression totalRe(
+        QStringLiteral("\"episode_all\"\\s*:\\s*\"?(\\d+)\"?"));
+    const auto match = totalRe.match(html);
+    return match.hasMatch() ? match.captured(1).toInt() : 0;
+}
+
 // 专辑页地址 → cid：/x/cover/<cid>.html。
 QString tencentAlbumId(const QString& pageUrl)
 {
     static const QRegularExpression albumRe(
-        QStringLiteral("^/x/(?:m/)?cover/([0-9A-Za-z]+)\\.html$"),
+        QStringLiteral("^/x/(?:m/)?cover/([0-9A-Za-z]+)(?:/[0-9A-Za-z]+)?\\.html$"),
         QRegularExpression::CaseInsensitiveOption);
     const auto match = albumRe.match(QUrl(pageUrl).path());
     return match.hasMatch() ? match.captured(1) : QString();
@@ -2348,7 +2359,8 @@ void UrlResolver::resolveSite(const QString& pageUrl)
 
     // 腾讯专辑页只有 cid，yt-dlp 的 vqq:series 已经解析不出条目：
     // 先抓一次页面取出第一集的 vid，再按单集 /x/page/<vid>.html 解析。
-    if (isTencentAlbumUrl(pageUrl)) {
+    // 带单集编号的 /x/cover/<cid>/<vid>.html 走下面的单集路径，避免永远播第一集。
+    if (isTencentAlbumUrl(pageUrl) && tencentVidFromUrl(pageUrl).isEmpty()) {
         resolveTencentAlbum(pageUrl);
         return;
     }
@@ -2660,13 +2672,23 @@ void UrlResolver::handleTencentEpisodesReply(QNetworkReply* reply)
     if (ok && !data.isEmpty()) {
         const QString html = QString::fromUtf8(data);
         title = tencentPageTitle(html);
-        const QStringList ids = tencentEpisodeIdsFromHtml(html);
+        QStringList ids = tencentEpisodeIdsFromHtml(html);
+        // video_ids 末尾常跟几集彩蛋/预告，按 episode_all 截断成正片。
+        const int total = tencentEpisodeTotalFromHtml(html);
+        if (total > 0 && ids.size() > total)
+            ids = ids.mid(0, total);
+        const QString cid = tencentAlbumId(albumUrl);
         int number = 0;
         for (const QString& id : ids) {
             Episode episode;
             episode.number = ++number;
-            episode.title = QStringLiteral("第 %1 集").arg(number);
-            episode.url = QStringLiteral("https://v.qq.com/x/page/%1.html").arg(id);
+            episode.title = QStringLiteral("第%1集").arg(number, 2, 10, QLatin1Char('0'));
+            // 用 /x/cover/<cid>/<vid>.html 的写法：和用户粘贴的地址同构，
+            // 播放器按地址回查分集时能直接命中。
+            episode.url =
+                cid.isEmpty()
+                    ? QStringLiteral("https://v.qq.com/x/page/%1.html").arg(id)
+                    : QStringLiteral("https://v.qq.com/x/cover/%1/%2.html").arg(cid, id);
             episodes.append(episode);
         }
     }

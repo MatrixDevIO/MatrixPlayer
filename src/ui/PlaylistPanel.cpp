@@ -1,6 +1,7 @@
 #include "ui/PlaylistPanel.h"
 
 #include "core/PlaylistManager.h"
+#include "core/TorrentEngine.h"
 #include "ui/IconButton.h"
 #include "ui/Theme.h"
 
@@ -40,7 +41,12 @@ constexpr int EpisodeNumberRole = Qt::UserRole + 5;
 constexpr int GroupUrlRole = Qt::UserRole + 6;
 constexpr int RowTypeRole = Qt::UserRole + 7;
 
-enum class PlaylistRowType { Video, Episode, DownloadSelected, DownloadAll };
+enum class PlaylistRowType { Video, Episode, FileChild, DownloadSelected, DownloadAll };
+
+bool isChildRow(PlaylistRowType type)
+{
+    return type == PlaylistRowType::Episode || type == PlaylistRowType::FileChild;
+}
 
 QRectF episodeCheckRect(const QRectF& row)
 {
@@ -67,7 +73,7 @@ QRectF episodeToggleRect(const QRectF& box, bool hovered)
 QRectF rowBoxFor(const QRectF& rowRect, PlaylistRowType type)
 {
     QRectF box = rowRect.adjusted(6, 3, -6, -3);
-    if (type == PlaylistRowType::Episode)
+    if (isChildRow(type))
         box.adjust(14, 0, -4, 0);
     return box;
 }
@@ -106,7 +112,7 @@ public:
     {
         const auto type = static_cast<PlaylistRowType>(index.data(RowTypeRole).toInt());
         // 剧集行：52 让标题+副标题两行都留白（行内 box 高 46，正好容纳 10+18 / 30+16）。
-        if (type == PlaylistRowType::Episode)
+        if (isChildRow(type))
             return QSize(option.rect.width(), 52);
         if (type == PlaylistRowType::DownloadSelected || type == PlaylistRowType::DownloadAll)
             return QSize(option.rect.width(), 42);
@@ -163,8 +169,8 @@ public:
                                      1.5, 1.5);
         }
 
-        // 剧集行播放时再描一圈紫色边框：列表里高亮的是「这一集」，比底色更容易认。
-        if (playing && type == PlaylistRowType::Episode) {
+        // 子项行播放时再描一圈紫色边框：列表里高亮的是具体文件，比底色更容易认。
+        if (playing && isChildRow(type)) {
             painter->setPen(QPen(QColor(124, 92, 255, 160), 1.0));
             painter->setBrush(Qt::NoBrush);
             painter->drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
@@ -172,11 +178,20 @@ public:
 
         const QString path = index.data(PathRole).toString();
         QString title = index.data(TitleRole).toString().trimmed();
-        const bool episode = type == PlaylistRowType::Episode;
+        const bool episode = isChildRow(type);
+        const bool checkable = type == PlaylistRowType::Episode;
         const bool hasEpisodeGroup = index.data(Qt::UserRole + 10).toBool();
         QString folder;
-        if (episode) {
+        if (type == PlaylistRowType::FileChild) {
+            folder = index.data(Qt::UserRole + 14).toString();
+        } else if (episode) {
             folder = QUrl(index.data(GroupUrlRole).toString()).host();
+        } else if (TorrentEngine::looksLikeTorrent(path)) {
+            if (title.isEmpty())
+                title = TorrentEngine::displayName(path);
+            folder = path.startsWith(QStringLiteral("magnet:"), Qt::CaseInsensitive)
+                         ? QStringLiteral("磁力链接")
+                         : QFileInfo(path).absolutePath();
         } else if (PlaylistManager::isNetworkUrl(path)) {
             const QUrl url(path);
             if (title.isEmpty()) {
@@ -218,7 +233,9 @@ public:
         const QFontMetrics subMetrics(subFont);
         const QString episodeCountText =
             (hasEpisodeGroup && !episode)
-                ? QStringLiteral("%1 集").arg(index.data(Qt::UserRole + 11).toInt())
+                ? (index.data(Qt::UserRole + 13).toBool()
+                       ? QStringLiteral("%1 个文件").arg(index.data(Qt::UserRole + 11).toInt())
+                       : QStringLiteral("%1 集").arg(index.data(Qt::UserRole + 11).toInt()))
                 : QString();
         const int episodeCountWidth =
             episodeCountText.isEmpty() ? 0 : subMetrics.horizontalAdvance(episodeCountText);
@@ -226,7 +243,7 @@ public:
         const qreal episodeCountRight = toggleCenterX - 10.0;
 
         int rightReserve = 0;
-        if (episode) {
+        if (checkable) {
             // 右侧给勾选框留位：勾选框左边 8px 之外才是标题。
             rightReserve = 32;
         } else if (hasEpisodeGroup) {
@@ -251,7 +268,7 @@ public:
                           Qt::AlignVCenter | Qt::AlignLeft,
                           subMetrics.elidedText(folder, Qt::ElideMiddle, textWidth));
 
-        if (episode) {
+        if (checkable) {
             const QRectF check = episodeCheckRect(box);
             painter->setPen(QPen(QColor(255, 255, 255, 115), 1.2));
             painter->setBrush(Qt::NoBrush);
@@ -373,7 +390,7 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
     auto* addButton = new IconButton(IconButton::Icon::FilePlus, this);
     addButton->setIconSize(16);
     addButton->setFixedSize(26, 26);
-    addButton->setToolTip(QStringLiteral("添加文件 / 目录 / 视频地址"));
+    addButton->setToolTip(QStringLiteral("添加文件 / 目录 / 视频地址 / 磁力链接"));
     auto* sortButton = new IconButton(IconButton::Icon::Sort, this);
     sortButton->setIconSize(16);
     sortButton->setFixedSize(26, 26);
@@ -468,7 +485,7 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
             m_clickTimer->start();
             return;
         }
-        if (type == PlaylistRowType::Episode) {
+        if (isChildRow(type)) {
             emit episodeActivated(item->data(PathRole).toString(),
                                   item->data(TitleRole).toString());
         } else if (type == PlaylistRowType::DownloadSelected) {
@@ -490,7 +507,7 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
             m_clickTimer->stop();
         m_pendingClickIndex = -1;
         const QString path = item->data(PathRole).toString();
-        if (m_episodeGroups.contains(path))
+        if (hasAnyGroup(path))
             toggleEpisodeGroup(path);
         else
             emit episodesRequested(path);
@@ -510,6 +527,7 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
         QAction* addFiles = menu.addAction(QStringLiteral("添加文件…"));
         QAction* addFolder = menu.addAction(QStringLiteral("添加目录…"));
         QAction* addUrl = menu.addAction(QStringLiteral("添加视频地址…"));
+        QAction* addMagnet = menu.addAction(QStringLiteral("添加磁力链接播放…"));
         QAction* chosen = menu.exec(addButton->mapToGlobal(QPoint(0, addButton->height() + 4)));
         if (chosen == addFiles)
             emit addFilesRequested();
@@ -517,6 +535,8 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
             emit addFolderRequested();
         else if (chosen == addUrl)
             emit addUrlRequested();
+        else if (chosen == addMagnet)
+            emit addMagnetRequested();
     });
     connect(sortButton, &QAbstractButton::clicked, this, [this, sortButton] {
         QMenu menu(this);
@@ -583,6 +603,15 @@ void PlaylistPanel::setFiles(const QStringList& files, int currentIndex, int pla
         }
     }
 
+    for (auto it = m_fileGroups.begin(); it != m_fileGroups.end();) {
+        if (!validFiles.contains(it.key())) {
+            m_expandedGroups.remove(it.key());
+            it = m_fileGroups.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
     rebuildItems();
 
     rebuildCount();
@@ -597,6 +626,19 @@ void PlaylistPanel::setEpisodeGroup(const QString& pageUrl,
         return;
     m_episodeGroups.insert(pageUrl, episodes);
     m_expandedGroups.insert(pageUrl);
+    rebuildItems();
+    rebuildCount();
+    m_stack->setCurrentIndex(m_files.isEmpty() ? 1 : 0);
+}
+
+void PlaylistPanel::setFileGroup(const QString& groupKey,
+                                 const QList<UrlResolver::Episode>& items)
+{
+    if (groupKey.isEmpty() || items.isEmpty())
+        return;
+    m_episodeGroups.remove(groupKey);
+    m_fileGroups.insert(groupKey, items);
+    m_expandedGroups.insert(groupKey);
     rebuildItems();
     rebuildCount();
     m_stack->setCurrentIndex(m_files.isEmpty() ? 1 : 0);
@@ -627,7 +669,7 @@ QList<UrlResolver::Episode> PlaylistPanel::episodeGroupContaining(const QString&
 
 void PlaylistPanel::toggleEpisodeGroup(const QString& pageUrl)
 {
-    if (!m_episodeGroups.contains(pageUrl))
+    if (!hasAnyGroup(pageUrl))
         return;
     if (m_expandedGroups.contains(pageUrl))
         m_expandedGroups.remove(pageUrl);
@@ -656,18 +698,42 @@ void PlaylistPanel::rebuildItems()
         const QString title = m_titles.value(file).trimmed();
         if (!title.isEmpty())
             item->setData(TitleRole, title);
-        item->setData(Qt::UserRole + 10, m_episodeGroups.contains(file));
-        item->setData(Qt::UserRole + 11, m_episodeGroups.value(file).size());
+        const bool hasEpisodes = m_episodeGroups.contains(file);
+        const bool hasFiles = m_fileGroups.contains(file);
+        const bool grouped = hasEpisodes || hasFiles;
+        const QList<UrlResolver::Episode> children =
+            hasFiles ? m_fileGroups.value(file) : m_episodeGroups.value(file);
+        item->setData(Qt::UserRole + 10, grouped);
+        item->setData(Qt::UserRole + 11, children.size());
         item->setData(Qt::UserRole + 12, m_expandedGroups.contains(file));
+        item->setData(Qt::UserRole + 13, hasFiles);
         QString tooltip = title.isEmpty() ? file : title + QLatin1Char('\n') + file;
-        if (m_episodeGroups.contains(file))
-            tooltip += QStringLiteral("\n双击或点击右侧箭头展开 / 收起剧集");
+        if (grouped)
+            tooltip += QStringLiteral("\n双击或点击右侧箭头展开 / 收起子列表");
         else if (UrlResolver::isSupportedSiteUrl(file))
             tooltip += QStringLiteral("\n双击读取剧集列表");
         item->setToolTip(tooltip);
 
         if (!m_expandedGroups.contains(file))
             continue;
+
+        if (hasFiles) {
+            for (const UrlResolver::Episode& child : children) {
+                auto* childItem = new QListWidgetItem(m_list);
+                childItem->setData(PathRole, child.url);
+                childItem->setData(PlaylistIndexRole, -1);
+                childItem->setData(RowTypeRole, static_cast<int>(PlaylistRowType::FileChild));
+                childItem->setData(EpisodeNumberRole, child.number);
+                childItem->setData(GroupUrlRole, file);
+                childItem->setData(TitleRole, child.title);
+                childItem->setData(Qt::UserRole + 14, child.subtitle);
+                childItem->setToolTip(child.title +
+                                      (child.subtitle.isEmpty()
+                                           ? QString()
+                                           : QLatin1Char('\n') + child.subtitle));
+            }
+            continue;
+        }
 
         const QList<UrlResolver::Episode>& episodes = m_episodeGroups.value(file);
         for (const UrlResolver::Episode& episode : episodes) {
@@ -703,7 +769,7 @@ void PlaylistPanel::rebuildItems()
         for (int row = 0; row < m_list->count(); ++row) {
             const auto type = static_cast<PlaylistRowType>(
                 m_list->item(row)->data(RowTypeRole).toInt());
-            if ((type == PlaylistRowType::Video || type == PlaylistRowType::Episode) &&
+            if ((type == PlaylistRowType::Video || isChildRow(type)) &&
                 m_list->item(row)->data(PlaylistIndexRole).toInt() == m_currentIndex) {
                 currentRow = row;
                 break;
@@ -734,8 +800,7 @@ void PlaylistPanel::setPlayingEpisode(const QString& url)
     // 高亮的剧集可能在折叠的分组里或滚动区外，把它滚进可见范围。
     for (int row = 0; row < m_list->count(); ++row) {
         QListWidgetItem* item = m_list->item(row);
-        if (static_cast<PlaylistRowType>(item->data(RowTypeRole).toInt())
-                == PlaylistRowType::Episode &&
+        if (            isChildRow(static_cast<PlaylistRowType>(item->data(RowTypeRole).toInt())) &&
             item->data(PathRole).toString() == url) {
             m_list->scrollToItem(item, QAbstractItemView::EnsureVisible);
             break;
@@ -750,7 +815,7 @@ void PlaylistPanel::updatePlayingRows()
     for (int row = 0; row < m_list->count(); ++row) {
         QListWidgetItem* item = m_list->item(row);
         const auto type = static_cast<PlaylistRowType>(item->data(RowTypeRole).toInt());
-        if (type != PlaylistRowType::Video && type != PlaylistRowType::Episode)
+        if (type != PlaylistRowType::Video && !isChildRow(type))
             continue;
         const bool byIndex = m_playingIndex >= 0 &&
             item->data(PlaylistIndexRole).toInt() == m_playingIndex;
@@ -801,7 +866,7 @@ void PlaylistPanel::setCurrentIndex(int index)
     for (int row = 0; row < m_list->count(); ++row) {
         QListWidgetItem* item = m_list->item(row);
         const auto type = static_cast<PlaylistRowType>(item->data(RowTypeRole).toInt());
-        if ((type == PlaylistRowType::Video || type == PlaylistRowType::Episode) &&
+        if ((type == PlaylistRowType::Video || isChildRow(type)) &&
             item->data(PlaylistIndexRole).toInt() == index) {
             m_list->setCurrentRow(row);
             return;
@@ -956,8 +1021,9 @@ void PlaylistPanel::syncExpandAllButton()
     // 这种宽度下仍可从列表右键菜单展开/收起全部剧集。
     constexpr int kExpandButtonMinPanelWidth = 306;
     const bool roomEnough = width() >= kExpandButtonMinPanelWidth;
-    m_expandAllButton->setVisible(!m_episodeGroups.isEmpty() && roomEnough);
-    if (m_episodeGroups.isEmpty() || !roomEnough)
+    const bool hasGroups = !m_episodeGroups.isEmpty() || !m_fileGroups.isEmpty();
+    m_expandAllButton->setVisible(hasGroups && roomEnough);
+    if (!hasGroups || !roomEnough)
         return;
     // 只要还有收起的分组，按钮就是「展开全部」；全部展开后变成「折叠全部」。
     const bool anyCollapsed = isAnyEpisodeGroupCollapsed();
@@ -974,14 +1040,20 @@ bool PlaylistPanel::isAnyEpisodeGroupCollapsed() const
         if (!m_expandedGroups.contains(it.key()))
             return true;
     }
+    for (auto it = m_fileGroups.cbegin(); it != m_fileGroups.cend(); ++it) {
+        if (!m_expandedGroups.contains(it.key()))
+            return true;
+    }
     return false;
 }
 
 void PlaylistPanel::expandAllEpisodeGroups()
 {
-    if (m_episodeGroups.isEmpty())
+    if (m_episodeGroups.isEmpty() && m_fileGroups.isEmpty())
         return;
     for (auto it = m_episodeGroups.cbegin(); it != m_episodeGroups.cend(); ++it)
+        m_expandedGroups.insert(it.key());
+    for (auto it = m_fileGroups.cbegin(); it != m_fileGroups.cend(); ++it)
         m_expandedGroups.insert(it.key());
     rebuildItems();
     syncExpandAllButton();
@@ -998,7 +1070,7 @@ void PlaylistPanel::collapseAllEpisodeGroups()
 
 void PlaylistPanel::toggleAllEpisodeGroups()
 {
-    if (m_episodeGroups.isEmpty())
+    if (m_episodeGroups.isEmpty() && m_fileGroups.isEmpty())
         return;
     if (isAnyEpisodeGroupCollapsed())
         expandAllEpisodeGroups();

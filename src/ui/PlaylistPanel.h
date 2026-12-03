@@ -25,11 +25,19 @@ public:
     void setFiles(const QStringList& files, int currentIndex, int playingIndex,
                   const QHash<QString, QString>& titles = QHash<QString, QString>());
     void setEpisodeGroup(const QString& pageUrl, const QList<UrlResolver::Episode>& episodes);
+    // 种子文件子列表：Episode.url 里放内部 token，Episode.title 放文件名。
+    void setFileGroup(const QString& groupKey, const QList<UrlResolver::Episode>& items);
     bool hasEpisodeGroup(const QString& pageUrl) const;
+    bool hasFileGroup(const QString& groupKey) const { return m_fileGroups.contains(groupKey); }
+    bool hasAnyGroup(const QString& key) const {
+        return m_episodeGroups.contains(key) || m_fileGroups.contains(key);
+    }
     // 反查某个剧集地址属于哪个分集组，返回该组全部剧集（保持列表顺序）。
     QList<UrlResolver::Episode> episodeGroupContaining(const QString& episodeUrl,
                                                        QString* groupUrl = nullptr) const;
-    bool hasEpisodeGroups() const { return !m_episodeGroups.isEmpty(); }
+    bool hasEpisodeGroups() const {
+        return !m_episodeGroups.isEmpty() || !m_fileGroups.isEmpty();
+    }
     void toggleEpisodeGroup(const QString& pageUrl);
     void expandAllEpisodeGroups();
     void collapseAllEpisodeGroups();
@@ -48,6 +56,8 @@ signals:
     void addFilesRequested();
     void addFolderRequested();
     void addUrlRequested();
+    // 弹窗输入磁力链接直接播放（种子不进播放列表）。
+    void addMagnetRequested();
     void sortRequested(bool ascending);
     void playModeChanged(int mode);
     void clearRequested();
@@ -97,6 +107,7 @@ private:
     QTimer* m_playAnimTimer = nullptr;
     QHash<QString, QString> m_titles;
     QHash<QString, QList<UrlResolver::Episode>> m_episodeGroups;
+    QHash<QString, QList<UrlResolver::Episode>> m_fileGroups;
     QSet<QString> m_expandedGroups;
     QSet<QString> m_selectedEpisodes;
 };

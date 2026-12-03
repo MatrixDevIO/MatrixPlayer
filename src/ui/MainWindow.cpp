@@ -92,6 +92,38 @@ constexpr int PlaylistWidth = 320;
 constexpr int PlaylistMinWidth = 240;
 constexpr int PlaylistWidthSafetyMargin = 320; // 视频区域至少保留的宽度
 constexpr int ControlBarHeight = 92;
+
+QString torrentFileToken(const QString& source, int index)
+{
+    return source + QStringLiteral("\nbtfile:") + QString::number(index);
+}
+
+bool parseTorrentFileToken(const QString& token, QString* source, int* index)
+{
+    const int split = token.lastIndexOf(QStringLiteral("\nbtfile:"));
+    if (split < 0)
+        return false;
+    bool ok = false;
+    const int value = token.mid(split + 8).toInt(&ok);
+    if (!ok || value < 0)
+        return false;
+    if (source)
+        *source = token.left(split);
+    if (index)
+        *index = value;
+    return true;
+}
+
+QString torrentFileSize(qint64 bytes)
+{
+    if (bytes >= 1024LL * 1024LL * 1024LL)
+        return QStringLiteral("%1 GB").arg(bytes / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+    if (bytes >= 1024LL * 1024LL)
+        return QStringLiteral("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
+    if (bytes >= 1024LL)
+        return QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
+    return QStringLiteral("%1 B").arg(bytes);
+}
 #ifdef Q_OS_WIN
 constexpr int WallpaperHotkeyId = 0xB001;
 #endif
@@ -237,7 +269,9 @@ MainWindow::MainWindow(QWidget* parent)
     buildUi();
     connectEngine();
     restoreSettings();
-    logPlaylistDebug(QStringLiteral("APP_START build=2026-12-03T12:44"));
+    logPlaylistDebug(QStringLiteral("APP_START build=%1 %2")
+                         .arg(QString::fromLatin1(__DATE__),
+                              QString::fromLatin1(__TIME__)));
 
     m_urlResolver = new UrlResolver(this);
     connect(m_urlResolver, &UrlResolver::pageReady, this,
@@ -428,10 +462,12 @@ MainWindow::MainWindow(QWidget* parent)
     // 种子 / 磁力链接：自带顺序下载器，凑够缓冲再交给播放器。
     m_torrent = new TorrentEngine(this);
     connect(m_torrent, &TorrentEngine::statusMessage, this, [this](const QString& message) {
+        logPlaylistDebug(QStringLiteral("torrentStatus %1").arg(message));
         m_toast->showMessage(message, 15000);
         m_toast->raise();
     });
     connect(m_torrent, &TorrentEngine::failed, this, [this](const QString& message) {
+        logPlaylistDebug(QStringLiteral("torrentFailed %1").arg(message));
         m_toast->showMessage(message, 9000);
         m_toast->raise();
         if (!m_engine.hasMedia()) {
@@ -439,11 +475,60 @@ MainWindow::MainWindow(QWidget* parent)
             m_emptyState->raise();
         }
     });
+    connect(m_torrent, &TorrentEngine::metadataReady, this,
+            [this](const QString& title, const QList<TorrentEngine::File>& files) {
+                logPlaylistDebug(QStringLiteral("torrentMetadata source=%1 title=%2 count=%3")
+                                     .arg(m_torrentSource, title)
+                                     .arg(files.size()));
+                if (m_torrentSource.isEmpty() || files.isEmpty())
+                    return;
+                m_urlTitles.insert(m_torrentSource,
+                                   title.trimmed().isEmpty()
+                                       ? TorrentEngine::displayName(m_torrentSource)
+                                       : title.trimmed());
+                QList<UrlResolver::Episode> items;
+                items.reserve(files.size());
+                for (int i = 0; i < files.size(); ++i) {
+                    UrlResolver::Episode item;
+                    item.title = files.at(i).path;
+                    item.url = torrentFileToken(m_torrentSource, i);
+                    item.number = i + 1;
+                    item.subtitle = torrentFileSize(files.at(i).length);
+                    item.sizeBytes = files.at(i).length;
+                    items.append(item);
+                }
+                // 先让整表接收最新标题和条目，再挂文件组，避免随后的一次 setFiles 把组清掉。
+                updatePlaylistUi();
+                m_playlistPanel->setFileGroup(m_torrentSource, items);
+                logPlaylistDebug(QStringLiteral("torrentFiles source=%1 count=%2 first=%3 group=%4")
+                                     .arg(m_torrentSource)
+                                     .arg(items.size())
+                                     .arg(items.isEmpty() ? QString() : items.first().title)
+                                     .arg(m_playlistPanel->hasFileGroup(m_torrentSource) ? 1 : 0));
+                if (m_pendingTorrentFileIndex >= 0) {
+                    const int wanted = m_pendingTorrentFileIndex;
+                    m_pendingTorrentFileIndex = -1;
+                    QTimer::singleShot(0, this, [this, wanted] {
+                        if (m_torrent && m_torrent->isActive())
+                            m_torrent->selectFile(wanted);
+                    });
+                }
+            });
     connect(m_torrent, &TorrentEngine::ready, this,
             [this](const QString& streamUrl, const QString& title) {
-                // 本地流地址按「直接播放」处理：不写播放列表，播完不跳列表下一集。
+                // 本地流地址按「直接播放」处理：不跳列表下一集，但种子条目仍留在列表里。
                 m_torrentStreamUrl = streamUrl;
+                const int selected = m_torrent->selectedFileIndex();
+                const QString token = selected >= 0 && !m_torrentSource.isEmpty()
+                    ? torrentFileToken(m_torrentSource, selected)
+                    : QString();
                 playDirect(streamUrl, title);
+                if (!token.isEmpty()) {
+                    m_directEpisodeUrl = token;
+                    m_directEpisodeTitle = title;
+                    m_playlistPanel->setPlayingEpisode(token);
+                    updatePlaylistUi();
+                }
                 m_toast->showMessage(
                     QStringLiteral("种子边下边播：%1").arg(title), 4000);
                 m_toast->raise();
@@ -453,9 +538,11 @@ MainWindow::MainWindow(QWidget* parent)
             [this](qint64 done, qint64 total) {
                 if (m_engine.hasMedia() || total <= 0)
                     return;
-                const QString text = QStringLiteral("正在缓冲种子…%1 / %2 MB")
-                                         .arg(done / (1024 * 1024))
-                                         .arg(total / (1024 * 1024));
+                const QString text = done > 0
+                    ? QStringLiteral("正在缓冲种子…%1 / %2 MB")
+                          .arg(done / (1024 * 1024))
+                          .arg(total / (1024 * 1024))
+                    : QStringLiteral("种子信息已就绪，正在连接可下载 peer…");
                 m_toast->showMessage(text, 15000);
                 m_toast->raise();
             });
@@ -659,6 +746,8 @@ void MainWindow::buildUi()
             &MainWindow::openFolderDialog);
     connect(m_playlistPanel, &PlaylistPanel::addUrlRequested, this,
             [this] { openUrlDialog(true); });
+    connect(m_playlistPanel, &PlaylistPanel::addMagnetRequested, this,
+            &MainWindow::openMagnetDialog);
     connect(m_playlistPanel, &PlaylistPanel::sortRequested, this, [this](bool ascending) {
         m_playlistModel.sortFiles(ascending);
         updatePlaylistUi();
@@ -696,6 +785,12 @@ void MainWindow::buildUi()
             &MainWindow::showPlaylistItemMenu);
     connect(m_playlistPanel, &PlaylistPanel::episodeActivated, this,
             [this](const QString& url, const QString& title) {
+                QString source;
+                int fileIndex = -1;
+                if (parseTorrentFileToken(url, &source, &fileIndex)) {
+                    playTorrentFile(url, title);
+                    return;
+                }
                 playSiteEpisode(UrlResolver::Episode{title, url, 0});
             });
     connect(m_playlistPanel, &PlaylistPanel::episodesRequested, this,
@@ -741,6 +836,25 @@ void MainWindow::buildUi()
                 m_subtitleOverlay->setColorOverride(overrideColor);
                 m_subtitleOverlay->setPositionMode(position);
                 m_subtitleOverlay->setVerticalOffset(offset);
+                QSettings settings;
+                settings.setValue(QStringLiteral("subtitle/fontScale"), scale);
+                settings.setValue(QStringLiteral("subtitle/color"), color.name());
+                settings.setValue(QStringLiteral("subtitle/override"), overrideColor);
+                settings.setValue(QStringLiteral("subtitle/position"), position);
+                settings.setValue(QStringLiteral("subtitle/offset"), offset);
+            });
+    connect(m_settingsPanel, &SettingsPanel::subtitleVisibilityChanged, this,
+            [this](bool enabled) {
+                m_subtitleOverlay->setEnabled(enabled);
+                QSettings().setValue(QStringLiteral("subtitle/enabled"), enabled);
+            });
+    connect(m_settingsPanel, &SettingsPanel::subtitleOutlineChanged, this,
+            [this](double scale, bool overrideEnabled) {
+                m_subtitleOverlay->setOutlineScale(scale);
+                m_subtitleOverlay->setOutlineOverride(overrideEnabled);
+                QSettings settings;
+                settings.setValue(QStringLiteral("subtitle/outlineScale"), scale);
+                settings.setValue(QStringLiteral("subtitle/outlineOverride"), overrideEnabled);
             });
 
     connect(&m_playlistModel, &PlaylistManager::playlistChanged, this,
@@ -852,6 +966,7 @@ void MainWindow::createShortcuts()
     addShortcut(QKeySequence(QStringLiteral("Ctrl+F")), [this] { openFolderDialog(); });
     addShortcut(QKeySequence(QStringLiteral("Ctrl+V")), [this] { pasteClipboardUrl(); });
     addShortcut(QKeySequence(QStringLiteral("Ctrl+U")), [this] { openUrlDialog(); });
+    addShortcut(QKeySequence(QStringLiteral("Ctrl+M")), [this] { openMagnetDialog(); });
     addShortcut(QKeySequence(Qt::Key_PageDown), [this] { playNext(); });
     addShortcut(QKeySequence(Qt::Key_PageUp), [this] { playPrevious(); });
     addShortcut(QKeySequence(Qt::Key_N), [this] { playNext(); });
@@ -914,6 +1029,12 @@ void MainWindow::restoreSettings()
         settings.value(QStringLiteral("subtitle/position"), 2).toInt());
     m_subtitleOverlay->setVerticalOffset(
         settings.value(QStringLiteral("subtitle/offset"), 0.0).toDouble());
+    m_subtitleOverlay->setEnabled(
+        settings.value(QStringLiteral("subtitle/enabled"), true).toBool());
+    m_subtitleOverlay->setOutlineScale(
+        settings.value(QStringLiteral("subtitle/outlineScale"), 0.09).toDouble());
+    m_subtitleOverlay->setOutlineOverride(
+        settings.value(QStringLiteral("subtitle/outlineOverride"), false).toBool());
 
     m_playlistVisible =
         settings.value(QStringLiteral("ui/playlistVisible"), true).toBool();
@@ -938,8 +1059,12 @@ void MainWindow::restoreSettings()
         move(area.center() - QPoint(width() / 2, height() / 2));
     }
     if (settings.value(QStringLiteral("ui/maximized"), false).toBool()) {
-        setWindowState(windowState() | Qt::WindowMaximized);
+        // 先把状态与过渡标记摆好，再让系统最大化：否则过渡期间的 resize
+        // 会被当成「普通几何」记录下来，之后的「还原」就回不到小窗口。
         m_windowState = WindowState::Maximized;
+        m_windowTransition = true;
+        setWindowState(windowState() | Qt::WindowMaximized);
+        m_windowTransition = false;
     }
 
     QStringList files = settings.value(QStringLiteral("playlist/files")).toStringList();
@@ -992,6 +1117,11 @@ void MainWindow::saveSettings()
                       m_subtitleOverlay->positionMode());
     settings.setValue(QStringLiteral("subtitle/offset"),
                       m_subtitleOverlay->verticalOffset());
+    settings.setValue(QStringLiteral("subtitle/enabled"), m_subtitleOverlay->isEnabled());
+    settings.setValue(QStringLiteral("subtitle/outlineScale"),
+                      m_subtitleOverlay->outlineScale());
+    settings.setValue(QStringLiteral("subtitle/outlineOverride"),
+                      m_subtitleOverlay->outlineOverride());
     settings.setValue(QStringLiteral("ui/showIntro"), m_showIntro);
     settings.sync();
 }
@@ -1007,15 +1137,35 @@ bool isHlsPlaylistPath(const QString& path)
            probe.endsWith(QStringLiteral(".m3u"), Qt::CaseInsensitive);
 }
 
-void MainWindow::playTorrent(const QString& source)
+void MainWindow::playTorrent(const QString& source, int fileIndex)
 {
     if (!m_torrent || source.trimmed().isEmpty())
         return;
+    const QString trimmed = source.trimmed();
+    logPlaylistDebug(QStringLiteral("playTorrent source=%1 fileIndex=%2")
+                         .arg(trimmed)
+                         .arg(fileIndex));
+    m_torrentSource = trimmed;
+    m_pendingTorrentFileIndex = fileIndex;
+
+    // 种子/磁力也作为播放列表条目：先占位，拿到 info 段后再补标题和文件子列表。
+    const int index = m_playlistModel.addFile(trimmed);
+    if (index >= 0) {
+        // 列表会把本地种子转成绝对路径；后续标题/分组必须用完全相同的 key。
+        m_torrentSource = m_playlistModel.fileAt(index);
+        // 先显示 dn / 哈希占位标题，避免磁力没有 host 和路径时列表出现空白。
+        const QString fallbackTitle = TorrentEngine::displayName(m_torrentSource);
+        if (m_urlTitles.value(m_torrentSource).trimmed().isEmpty() && !fallbackTitle.isEmpty())
+            m_urlTitles.insert(m_torrentSource, fallbackTitle);
+        m_playlistModel.setCurrentIndex(index);
+        updatePlaylistUi();
+    }
+
     if (m_engine.hasMedia()) {
         saveProgress();
         m_engine.stop();
     }
-    // 种子播放走「直接播放」，不进播放列表。
+    // 种子播放走「直接播放」，不进列表的自动下一首逻辑。
     m_directPlayback = false;
     m_directEpisodeUrl.clear();
     m_directEpisodeTitle.clear();
@@ -1025,7 +1175,35 @@ void MainWindow::playTorrent(const QString& source)
     updatePlaylistUi();
     showControls();
     showToast(QStringLiteral("正在读取种子信息…"));
-    m_torrent->start(source.trimmed());
+    m_torrent->start(trimmed);
+}
+
+void MainWindow::playTorrentFile(const QString& token, const QString& title)
+{
+    QString source;
+    int fileIndex = -1;
+    if (!parseTorrentFileToken(token, &source, &fileIndex))
+        return;
+    if (!m_torrent || source.isEmpty())
+        return;
+
+    // 点的是另一个种子分组：重新读取那个种子，不能在当前会话上 selectFile。
+    if (!m_torrent->isActive() || source != m_torrentSource) {
+        playTorrent(source, fileIndex);
+        return;
+    }
+
+    m_torrentSource = source;
+    m_directEpisodeUrl = token;
+    m_directEpisodeTitle = title;
+    m_directPlayback = true;
+    m_playlistPanel->setPlayingEpisode(token);
+
+    if (m_engine.hasMedia()) {
+        saveProgress();
+        m_engine.stop();
+    }
+    m_torrent->selectFile(fileIndex);
 }
 
 void MainWindow::openPath(const QString& path)
@@ -1212,7 +1390,7 @@ void MainWindow::handleUrl(const QString& text)
 
 void MainWindow::addUrl(const QString& text)
 {
-    // 种子同样直接开播（种子里的文件不适合当列表条目）。
+    // 种子/磁力加入播放列表分组，并由 BT 引擎边下边播。
     if (TorrentEngine::looksLikeTorrent(text)) {
         playTorrent(text);
         return;
@@ -1708,6 +1886,91 @@ void MainWindow::openUrlDialog(bool addOnly)
     restartHideTimer();
 }
 
+void MainWindow::openMagnetDialog()
+{
+    m_hideTimer->stop();
+
+    QDialog dialog(this);
+    dialog.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    dialog.setAttribute(Qt::WA_TranslucentBackground, false);
+    dialog.setAttribute(Qt::WA_OpaquePaintEvent, true);
+    dialog.setFixedSize(560, 236);
+    dialog.setStyleSheet(QStringLiteral(
+        "QDialog { background: #161922; border: 1px solid #2C3242; }"
+        "QLabel { color: #C9D0E0; }"
+        "QLineEdit { background: #0F1118; border: 1px solid #2C3242; border-radius: 8px;"
+        " padding: 10px 12px; color: #F2F4FA; font-size: 13px;"
+        " selection-background-color: #6C5CE7; }"
+        "QLineEdit:focus { border-color: #6C5CE7; }"
+        "QPushButton { background: #6C5CE7; border: none; border-radius: 8px;"
+        " color: white; padding: 8px 22px; font-weight: 600; }"
+        "QPushButton:hover { background: #7D6FF0; }"
+        "QPushButton#secondary { background: #242936; color: #C9D0E0; }"
+        "QPushButton#secondary:hover { background: #2E3446; }"));
+
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(26, 22, 26, 20);
+    layout->setSpacing(12);
+
+    auto* title = new QLabel(QStringLiteral("添加磁力链接播放"), &dialog);
+    QFont titleFont(QStringLiteral("Microsoft YaHei UI"));
+    titleFont.setPixelSize(18);
+    titleFont.setWeight(QFont::DemiBold);
+    title->setFont(titleFont);
+    title->setStyleSheet(QStringLiteral("color: #F2F4FA;"));
+    layout->addWidget(title);
+
+    auto* hint = new QLabel(
+        QStringLiteral("支持 magnet:?xt=urn:btih:… 磁力链接，也支持 .torrent 文件路径。\n"
+                       "会加入播放列表并可展开查看文件，缓冲约 4MB 后自动边下边播。"),
+        &dialog);
+    hint->setWordWrap(true);
+    hint->setStyleSheet(QStringLiteral("color: #7E869B; font-size: 12px;"));
+    layout->addWidget(hint);
+
+    auto* edit = new QLineEdit(&dialog);
+    edit->setPlaceholderText(QStringLiteral(
+        "magnet:?xt=urn:btih:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"));
+    QString prefill = QApplication::clipboard()->text().trimmed();
+    if (!TorrentEngine::looksLikeTorrent(prefill))
+        prefill.clear();
+    edit->setText(prefill);
+    edit->selectAll();
+    layout->addWidget(edit);
+
+    auto* row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(10);
+    row->addStretch(1);
+    auto* cancel = new QPushButton(QStringLiteral("取消"), &dialog);
+    cancel->setObjectName(QStringLiteral("secondary"));
+    cancel->setCursor(Qt::PointingHandCursor);
+    auto* play = new QPushButton(QStringLiteral("播放"), &dialog);
+    play->setCursor(Qt::PointingHandCursor);
+    play->setDefault(true);
+    row->addWidget(cancel);
+    row->addWidget(play);
+    layout->addLayout(row);
+
+    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+    connect(play, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(edit, &QLineEdit::returnPressed, &dialog, &QDialog::accept);
+
+    dialog.move(geometry().center() -
+                QPoint(dialog.width() / 2, dialog.height() / 2));
+    if (dialog.exec() == QDialog::Accepted) {
+        const QString text = edit->text().trimmed();
+        if (text.isEmpty()) {
+            showToast(QStringLiteral("请先填写磁力链接"));
+        } else if (!TorrentEngine::looksLikeTorrent(text)) {
+            showToast(QStringLiteral("不是有效的磁力链接（应以 magnet:?xt= 开头）"));
+        } else {
+            playTorrent(text);
+        }
+    }
+    restartHideTimer();
+}
+
 void MainWindow::showUrlPreview(const QString& title, const QString& notice, const QImage& cover,
                                 const QString& pageUrl)
 {
@@ -1889,6 +2152,11 @@ void MainWindow::playIndex(int index)
         return;
 
     const QString path = m_playlistModel.fileAt(index);
+    // 列表里的磁力/种子条目：重新读取元数据并按默认文件播放。
+    if (TorrentEngine::looksLikeTorrent(path)) {
+        playTorrent(path);
+        return;
+    }
     // 换片了：还在跑的种子下载没必要继续占带宽。
     if (m_torrent)
         m_torrent->stop();
@@ -2114,7 +2382,7 @@ void MainWindow::playPrevious()
 
 void MainWindow::stopPlayback()
 {
-    if (!m_engine.hasMedia())
+    if (!m_engine.hasMedia() && !(m_torrent && m_torrent->isActive()))
         return;
     saveProgress();
     if (m_torrent)
@@ -2590,6 +2858,8 @@ void MainWindow::updatePlaylistUi()
         QString title = m_urlTitles.value(file);
         if (title.isEmpty())
             title = m_urlTitles.value(UrlResolver::sitePageUrl(file));
+        if (title.isEmpty() && TorrentEngine::looksLikeTorrent(file))
+            title = TorrentEngine::displayName(file);
         if (!title.isEmpty())
             titles.insert(file, title);
     }
@@ -2735,6 +3005,67 @@ void MainWindow::updatePlaylistHandle()
         m_playlistHandle->raise();
 }
 
+bool MainWindow::isNativeMaximized() const
+{
+#ifdef Q_OS_WIN
+    auto* self = const_cast<MainWindow*>(this);
+    return IsZoomed(reinterpret_cast<HWND>(self->winId())) != FALSE;
+#else
+    return false;
+#endif
+}
+
+bool MainWindow::isZoomedState() const
+{
+    return m_windowState == WindowState::Maximized || isMaximized()
+        || windowState().testFlag(Qt::WindowMaximized) || isNativeMaximized();
+}
+
+namespace {
+
+// 一个「普通窗口」的几何不该几乎铺满可用区域：最大化窗口的客户区只比可用
+// 区域小几个像素，全屏窗口则比它还大，这两种都不能当作还原目标。
+bool looksLikeFullWindow(const QRect& geometry, const QRect& available)
+{
+    if (!geometry.isValid() || !available.isValid())
+        return false;
+    return geometry.width() >= available.width() - 40
+        && geometry.height() >= available.height() - 40;
+}
+
+} // namespace
+
+QRect MainWindow::restoreTargetGeometry() const
+{
+    auto* self = const_cast<MainWindow*>(this);
+    QScreen* targetScreen = self->screen();
+    const QRect available = targetScreen ? targetScreen->availableGeometry() : QRect();
+
+    QRect target = normalGeometry();
+    if (target.width() < 320 || target.height() < 240
+        || looksLikeFullWindow(target, available)) {
+        target = m_lastNormalGeometry;
+    }
+    if (target.width() < 320 || target.height() < 240
+        || looksLikeFullWindow(target, available)) {
+        const int width = available.isValid() ? qMin(1280, available.width() - 80) : 1280;
+        const int height = available.isValid() ? qMin(780, available.height() - 80) : 780;
+        target = QRect(QPoint(0, 0), QSize(width, height));
+        if (available.isValid())
+            target.moveCenter(available.center());
+    }
+
+    if (available.isValid()) {
+        target.setWidth(qMin(target.width(), available.width()));
+        target.setHeight(qMin(target.height(), available.height()));
+        target.moveLeft(qBound(available.left(), target.left(),
+                               available.right() - target.width() + 1));
+        target.moveTop(qBound(available.top(), target.top(),
+                              available.bottom() - target.height() + 1));
+    }
+    return target;
+}
+
 void MainWindow::toggleMaximized()
 {
     if (isFullscreenState()) {
@@ -2743,26 +3074,26 @@ void MainWindow::toggleMaximized()
         return;
     }
 
-    if (m_windowState == WindowState::Maximized || isMaximized()) {
+    if (isZoomedState()) {
+        // 还原：先把目标几何取出来。showNormal 会触发 resize/move，
+        // 过渡期间不能让快照被最大化尺寸覆盖，否则「还原」看起来没反应。
+        const QRect target = restoreTargetGeometry();
+        m_windowTransition = true;
+#ifdef Q_OS_WIN
+        if (isNativeMaximized())
+            ShowWindow(reinterpret_cast<HWND>(winId()), SW_RESTORE);
+#endif
         showNormal();
         applyWindowState(WindowState::Normal);
-        if (m_hasNormalGeometry) {
-            QRect target = m_lastNormalGeometry;
-            if (QScreen* s = QGuiApplication::screenAt(target.center())
-                                 ? QGuiApplication::screenAt(target.center())
-                                 : screen()) {
-                const QRect available = s->availableGeometry();
-                target.moveLeft(qBound(available.left() - target.width() + 120,
-                                       target.left(), available.right() - 120));
-                target.moveTop(qBound(available.top(), target.top(), available.bottom() - 80));
-            }
-            setGeometry(target);
-        }
+        m_windowTransition = false;
+        setGeometry(target);
     } else {
         rememberNormalGeometry();
         const QRect normalBefore = m_lastNormalGeometry;
         const bool hadNormal = m_hasNormalGeometry;
+        m_windowTransition = true;
         showMaximized();
+        m_windowTransition = false;
         // showMaximized 过程中的 resize 事件可能把最大化尺寸误记为普通几何，这里恢复快照。
         if (hadNormal) {
             m_lastNormalGeometry = normalBefore;
@@ -2771,24 +3102,19 @@ void MainWindow::toggleMaximized()
         applyWindowState(WindowState::Maximized);
     }
     if (m_titleBar)
-        m_titleBar->setMaximized(m_windowState == WindowState::Maximized);
+        m_titleBar->setMaximized(isZoomedState());
 }
 
 void MainWindow::rememberNormalGeometry()
 {
-    if (!isVisible() || isFullscreenState() || isMaximized()
-        || windowState().testFlag(Qt::WindowMaximized)
-        || windowState().testFlag(Qt::WindowFullScreen))
+    // 状态切换过程中（showNormal / showMaximized / showFullScreen）会连续触发
+    // resize/move，这时拿到的几何是过渡尺寸，记下来会把「还原」的目标弄坏。
+    if (m_windowTransition || !isVisible() || isFullscreenState() || isZoomedState())
         return;
-#ifdef Q_OS_WIN
-    if (IsZoomed(reinterpret_cast<HWND>(winId())))
-        return;
-#endif
-    // 排除与可用屏幕等大的“伪普通”几何（最大化过渡期间可能出现）。
+    // 排除与屏幕/可用区域几乎等大的“伪普通”几何（最大化、全屏过渡期间可能出现）。
     if (QScreen* s = screen()) {
         const QRect available = s->availableGeometry();
-        if (geometry().width() >= available.width() - 2
-            && geometry().height() >= available.height() - 2)
+        if (looksLikeFullWindow(geometry(), available))
             return;
     }
     m_lastNormalGeometry = geometry();
@@ -2819,10 +3145,8 @@ void MainWindow::setFullscreen(bool fullscreen)
 
     if (fullscreen) {
         // 记录进入全屏前的真实状态，供退出时准确恢复。
-        m_stateBeforeFullscreen =
-            (m_windowState == WindowState::Maximized || isMaximized())
-                ? WindowState::Maximized
-                : WindowState::Normal;
+        m_stateBeforeFullscreen = isZoomedState() ? WindowState::Maximized
+                                                  : WindowState::Normal;
         if (m_stateBeforeFullscreen == WindowState::Normal)
             rememberNormalGeometry();
         applyWindowState(WindowState::FullScreen);
@@ -2836,7 +3160,9 @@ void MainWindow::setFullscreen(bool fullscreen)
         m_titleBar->setParent(m_body);
         m_titleBar->hide();
 
+        m_windowTransition = true;
         showFullScreen();
+        m_windowTransition = false;
         m_controlBar->setFullscreen(true);
 
         // 进入全屏立即隐藏工具栏与鼠标，画面铺满整屏。
@@ -2845,14 +3171,28 @@ void MainWindow::setFullscreen(bool fullscreen)
         setCursor(Qt::BlankCursor);
     } else {
         // 退出全屏：进入前是最大化则回最大化，否则回 Normal 并恢复原 geometry。
+        // showNormal/showMaximized 会连续触发 resize，快照要跨过这段过渡。
+        const QRect normalBefore = restoreTargetGeometry();
+        m_windowTransition = true;
         if (m_stateBeforeFullscreen == WindowState::Maximized) {
             showMaximized();
-            applyWindowState(WindowState::Maximized);
+            // 从全屏直接 showMaximized 时 Qt 可能没把最大化标志落到窗口上，
+            // 这里补一次显式状态，保证标题栏按钮与后续「还原」判断一致。
+            if (!isMaximized() && !isNativeMaximized())
+                setWindowState((windowState() & ~Qt::WindowFullScreen) | Qt::WindowMaximized);
         } else {
             showNormal();
+        }
+        m_windowTransition = false;
+        // 过渡期间可能把全屏/最大化尺寸记成普通几何，这里用进入前的快照覆盖回来。
+        m_lastNormalGeometry = normalBefore;
+        m_hasNormalGeometry = true;
+
+        if (m_stateBeforeFullscreen == WindowState::Maximized) {
+            applyWindowState(WindowState::Maximized);
+        } else {
             applyWindowState(WindowState::Normal);
-            if (m_hasNormalGeometry)
-                setGeometry(m_lastNormalGeometry);
+            setGeometry(normalBefore);
         }
 
         m_rootLayout->insertWidget(0, m_titleBar);
@@ -3053,6 +3393,15 @@ void MainWindow::populateSubtitleMenu(QMenu* menu)
     const int count = subtitles->trackCount();
     const int active = subtitles->activeTrack();
 
+    auto* visibility = menu->addAction(QStringLiteral("显示字幕"));
+    visibility->setCheckable(true);
+    visibility->setChecked(m_subtitleOverlay->isEnabled());
+    connect(visibility, &QAction::toggled, this, [this](bool enabled) {
+        m_subtitleOverlay->setEnabled(enabled);
+        QSettings().setValue(QStringLiteral("subtitle/enabled"), enabled);
+    });
+
+    menu->addSeparator();
     auto* group = new QActionGroup(menu);
     group->setExclusive(true);
 
@@ -3081,6 +3430,15 @@ void MainWindow::populateSubtitleMenu(QMenu* menu)
     }
 
     menu->addSeparator();
+    auto* appearance = menu->addAction(QStringLiteral("字幕显示设置…"));
+    connect(appearance, &QAction::triggered, this, [this] {
+        m_hideTimer->stop();
+        m_settingsPanel->showSubtitle(
+            QCursor::pos(), m_subtitleOverlay->fontScale(), m_subtitleOverlay->textColor(),
+            m_subtitleOverlay->colorOverride(), m_subtitleOverlay->positionMode(),
+            m_subtitleOverlay->verticalOffset(), m_subtitleOverlay->isEnabled(),
+            m_subtitleOverlay->outlineScale(), m_subtitleOverlay->outlineOverride());
+    });
     auto* load = menu->addAction(QStringLiteral("加载字幕文件…"));
     connect(load, &QAction::triggered, this, [this] {
         QFileDialog dialog(this, QStringLiteral("选择字幕"), QString(),
@@ -3156,6 +3514,8 @@ void MainWindow::showPlaylistItemMenu(int index, const QPoint& globalPos)
     connect(addFolder, &QAction::triggered, this, &MainWindow::openFolderDialog);
     auto* addUrl = menu.addAction(QStringLiteral("添加视频地址…"));
     connect(addUrl, &QAction::triggered, this, [this] { openUrlDialog(true); });
+    auto* addMagnet = menu.addAction(QStringLiteral("添加磁力链接播放…"));
+    connect(addMagnet, &QAction::triggered, this, &MainWindow::openMagnetDialog);
     auto* clear = menu.addAction(QStringLiteral("清空播放列表"));
     connect(clear, &QAction::triggered, this, [this] {
         if (m_engine.hasMedia())
@@ -3199,8 +3559,14 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
         auto* download = menu.addAction(QStringLiteral("下载本视频…"));
         download->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
         connect(download, &QAction::triggered, this, &MainWindow::downloadCurrentMedia);
-        auto* settings = menu.addAction(QStringLiteral("画面调节…"));
-        connect(settings, &QAction::triggered, this, &MainWindow::showSettingsPanel);
+        auto* playbackSettings = menu.addAction(QStringLiteral("播放设置…"));
+        connect(playbackSettings, &QAction::triggered, this, &MainWindow::showSettingsPanel);
+        auto* pictureSettings = menu.addAction(QStringLiteral("画面调节…"));
+        connect(pictureSettings, &QAction::triggered, this, [this] {
+            m_hideTimer->stop();
+            m_settingsPanel->showPicture(QCursor::pos(), m_engine.brightness(),
+                                         m_engine.contrast(), m_engine.saturation());
+        });
         if (WallpaperMode::isSupported()) {
             auto* wallpaper = menu.addAction(m_wallpaperMode
                                                  ? QStringLiteral("退出动态壁纸")
@@ -3216,6 +3582,15 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
     connect(openFolder, &QAction::triggered, this, &MainWindow::openFolderDialog);
     auto* openUrl = menu.addAction(QStringLiteral("打开网络链接…"));
     connect(openUrl, &QAction::triggered, this, &MainWindow::openUrlDialog);
+    auto* subtitleSettings = menu.addAction(QStringLiteral("字幕显示设置…"));
+    connect(subtitleSettings, &QAction::triggered, this, [this] {
+        m_hideTimer->stop();
+        m_settingsPanel->showSubtitle(
+            QCursor::pos(), m_subtitleOverlay->fontScale(), m_subtitleOverlay->textColor(),
+            m_subtitleOverlay->colorOverride(), m_subtitleOverlay->positionMode(),
+            m_subtitleOverlay->verticalOffset(), m_subtitleOverlay->isEnabled(),
+            m_subtitleOverlay->outlineScale(), m_subtitleOverlay->outlineOverride());
+    });
     auto* playlist = menu.addAction(QStringLiteral("播放列表"));
     connect(playlist, &QAction::triggered, this, &MainWindow::togglePlaylist);
     auto* fullscreen = menu.addAction(isFullscreenState() ? QStringLiteral("退出全屏")
@@ -3661,21 +4036,26 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                         ? double(cursor.x() - maxFrame.left()) / maxFrame.width() : 0.5;
                     const double relY = maxFrame.height() > 0
                         ? double(cursor.y() - maxFrame.top()) / maxFrame.height() : 0.04;
-                    showNormal();
+                    // 先取快照再切状态：过渡期间的 resize 不能覆盖普通几何。
+                    const QRect normalBefore = restoreTargetGeometry();
+                    m_windowTransition = true;
 #ifdef Q_OS_WIN
                     if (nativeMaximized)
                         ShowWindow(reinterpret_cast<HWND>(winId()), SW_RESTORE);
 #endif
-                    QRect target;
-                    if (m_hasNormalGeometry) {
-                        target = m_lastNormalGeometry;
-                    } else if (available.isValid()) {
-                        const QSize size(1280, 780);
-                        target = QRect(QPoint(cursor.x() - int(relX * size.width()),
-                                              cursor.y() - int(relY * size.height())),
-                                       size);
-                    } else {
-                        target = QRect(0, 0, 1280, 780);
+                    showNormal();
+                    m_windowTransition = false;
+                    applyWindowState(WindowState::Normal);
+                    QRect target = normalBefore;
+                    if (target.width() < 320 || target.height() < 240) {
+                        if (available.isValid()) {
+                            const QSize size(1280, 780);
+                            target = QRect(QPoint(cursor.x() - int(relX * size.width()),
+                                                  cursor.y() - int(relY * size.height())),
+                                           size);
+                        } else {
+                            target = QRect(0, 0, 1280, 780);
+                        }
                     }
                     setGeometry(target);
                     m_dragStartFrame = target.topLeft();
@@ -3875,13 +4255,23 @@ void MainWindow::changeEvent(QEvent* event)
         return;
 
     // 外部（系统菜单 / Win+↑ / 双击）改变最大化状态时同步状态机，
-    // 全屏期间忽略，避免污染进入全屏前记录的状态。
-    if (isFullscreenState())
+    // 全屏期间与状态切换过渡期间忽略，避免污染进入全屏前记录的状态。
+    if (isFullscreenState() || m_windowTransition)
         return;
 
-    if (isMaximized() || windowState().testFlag(Qt::WindowMaximized)) {
+    const bool qtMaximized = isMaximized() || windowState().testFlag(Qt::WindowMaximized);
+    if (qtMaximized || isNativeMaximized()) {
         if (m_windowState != WindowState::Maximized)
             applyWindowState(WindowState::Maximized);
+    } else if (m_windowState == WindowState::Maximized) {
+        // Qt 和系统都说不是最大化了。全屏 → 最大化的过渡里 Qt 标志会短暂丢失，
+        // 这时窗口仍占满可用区域，不能当成用户还原；只有几何真的变小才算还原。
+        const QRect available = screen() ? screen()->availableGeometry() : QRect();
+        const bool stillFullSize = available.isValid()
+            && geometry().width() >= available.width() - 4
+            && geometry().height() >= available.height() - 4;
+        if (!stillFullSize)
+            applyWindowState(WindowState::Normal);
     } else if (m_windowState != WindowState::Normal) {
         applyWindowState(WindowState::Normal);
     }

@@ -20,6 +20,7 @@
 #include <QTimer>
 #include <QUdpSocket>
 #include <QUrl>
+#include <QUrlQuery>
 
 #include <algorithm>
 #include <cstring>
@@ -32,7 +33,7 @@ constexpr int kPieceWindow = 10;
 constexpr int kMaxBlockRequests = 5;
 constexpr int kBlockSize = 16 * 1024;
 // 开播前至少缓冲这么多字节（文件更小就等下完）。
-constexpr qint64 kStartBytes = 4 * 1024 * 1024;
+constexpr qint64 kStartBytes = 1024 * 1024;
 // peer 多久没有任何数据就丢弃。
 constexpr qint64 kPeerIdleMs = 25000;
 constexpr qint64 kGiveUpMs = 60000;
@@ -332,6 +333,7 @@ bool decodeBase32(const QString& text, QByteArray* out)
 
 struct TorrentEngine::PeerConn {
     QTcpSocket* socket = nullptr;
+    QString key;
     QByteArray buffer;
     bool handshaked = false;
     bool choked = true;
@@ -383,12 +385,36 @@ bool TorrentEngine::looksLikeTorrent(const QString& text)
            QFileInfo::exists(trimmed);
 }
 
+QString TorrentEngine::displayName(const QString& source)
+{
+    const QString trimmed = source.trimmed();
+    if (!trimmed.startsWith(QStringLiteral("magnet:"), Qt::CaseInsensitive)) {
+        const QString fileName = QFileInfo(trimmed).fileName();
+        return fileName.isEmpty() ? trimmed : fileName;
+    }
+
+    const QUrl url(trimmed);
+    const QUrlQuery query(url.query());
+    const QString name = query.queryItemValue(QStringLiteral("dn"), QUrl::FullyDecoded).trimmed();
+    if (!name.isEmpty())
+        return name;
+
+    QString hash = query.queryItemValue(QStringLiteral("xt"), QUrl::FullyDecoded).trimmed();
+    const QString prefix = QStringLiteral("urn:btih:");
+    if (hash.startsWith(prefix, Qt::CaseInsensitive))
+        hash = hash.mid(prefix.size());
+    if (!hash.isEmpty())
+        return QStringLiteral("磁力链接 · %1").arg(hash.left(8));
+    return QStringLiteral("磁力链接");
+}
+
 void TorrentEngine::start(const QString& source)
 {
     stop();
     m_active = true;
     m_peerId = randomPeerId();
     m_startedAt = nowMs();
+    m_lastMetadataNoticeAt = 0;
     m_tick->start();
     if (m_dht)
         m_dht->start();
@@ -441,12 +467,42 @@ void TorrentEngine::stop()
     m_streamUrl.clear();
     m_title.clear();
     m_name.clear();
+    m_files.clear();
+    m_selectedFileIndex = -1;
     m_infoHash.clear();
     if (m_stream)
         m_stream->abort();
     m_udpPending.clear();
     if (m_dht)
         m_dht->stop();
+}
+
+void TorrentEngine::selectFile(int index)
+{
+    if (!m_active || !m_haveMetadata || index < 0 || index >= m_files.size())
+        return;
+    if (index == m_selectedFileIndex && m_playbackStarted)
+        return;
+
+    qint64 offset = 0;
+    for (int i = 0; i < index; ++i)
+        offset += m_files.at(i).length;
+    const qint64 length = m_files.at(index).length;
+    if (length <= 0)
+        return;
+
+    m_selectedFileIndex = index;
+    m_fileOffset = offset;
+    m_fileLength = length;
+    m_firstPiece = int(m_fileOffset / m_pieceLength);
+    m_lastPiece = int((m_fileOffset + m_fileLength - 1) / m_pieceLength);
+    m_title = m_name.isEmpty() ? QFileInfo(m_files.at(index).path).fileName() : m_name;
+    if (m_files.size() > 1)
+        m_title += QStringLiteral(" · ") + QFileInfo(m_files.at(index).path).fileName();
+
+    emit statusMessage(QStringLiteral("正在切换文件：%1")
+                           .arg(QFileInfo(m_files.at(index).path).fileName()));
+    beginDownload();
 }
 
 void TorrentEngine::fail(const QString& message)
@@ -567,6 +623,8 @@ bool TorrentEngine::applyInfoDict(const QByteArray& infoBytes, QString* error)
     }
 
     m_name = QString::fromUtf8(info.at("name").toBytes());
+    if (m_name.isEmpty())
+        m_name = QString::fromUtf8(info.at("name.utf-8").toBytes());
     m_pieceLength = info.at("piece length").toInt();
     const QByteArray pieces = info.at("pieces").toBytes();
     if (m_pieceLength <= 0 || pieces.isEmpty() || pieces.size() % 20 != 0) {
@@ -579,58 +637,66 @@ bool TorrentEngine::applyInfoDict(const QByteArray& infoBytes, QString* error)
     for (int offset = 0; offset + 20 <= pieces.size(); offset += 20)
         m_pieceHashes << pieces.mid(offset, 20);
 
-    struct Candidate {
-        QString path;
+    QList<File> files;
+    const BValue& fileList = info.at("files");
+    if (fileList.isList() && !fileList.list.isEmpty()) {
         qint64 offset = 0;
-        qint64 length = 0;
-    };
-    QList<Candidate> candidates;
-    const BValue& files = info.at("files");
-    if (files.isList() && !files.list.isEmpty()) {
-        qint64 offset = 0;
-        for (const BValue& entry : files.list) {
+        for (int fileIndex = 0; fileIndex < fileList.list.size(); ++fileIndex) {
+            const BValue& entry = fileList.list.at(fileIndex);
             QStringList parts;
             const BValue& pathList = entry.at("path");
-            if (pathList.isList()) {
-                for (const BValue& item : pathList.list)
-                    parts << QString::fromUtf8(item.toBytes());
+            const BValue& utf8PathList = entry.at("path.utf-8");
+            const BValue& effectivePath = pathList.isList() && !pathList.list.isEmpty()
+                                              ? pathList
+                                              : utf8PathList;
+            if (effectivePath.isList()) {
+                for (const BValue& item : effectivePath.list) {
+                    const QString part = QString::fromUtf8(item.toBytes());
+                    if (!part.isEmpty() && part != QLatin1String(".") &&
+                        part != QLatin1String(".."))
+                        parts << part;
+                }
             }
-            Candidate candidate;
-            candidate.path = parts.join(QLatin1Char('/'));
-            candidate.offset = offset;
-            candidate.length = entry.at("length").toInt();
-            candidates << candidate;
-            offset += candidate.length;
+            File file;
+            file.path = parts.join(QLatin1Char('/'));
+            if (file.path.isEmpty())
+                file.path = QStringLiteral("文件 %1").arg(fileIndex + 1);
+            file.length = entry.at("length").toInt();
+            files << file;
+            offset += file.length;
         }
         m_totalSize = offset;
     } else {
-        Candidate candidate;
-        candidate.path = m_name;
-        candidate.offset = 0;
-        candidate.length = info.at("length").toInt();
-        candidates << candidate;
-        m_totalSize = candidate.length;
+        File file;
+        file.path = m_name.isEmpty() ? QStringLiteral("种子文件") : m_name;
+        file.length = info.at("length").toInt();
+        files << file;
+        m_totalSize = file.length;
     }
 
-    if (m_totalSize <= 0 || candidates.isEmpty()) {
+    if (m_totalSize <= 0 || files.isEmpty()) {
         *error = QStringLiteral("种子里没有可播放的内容");
         return false;
     }
 
-    // 多文件种子挑一个文件播：视频文件优先，其次看体积。
+    // 默认挑一个文件播：视频文件优先，其次看体积；完整清单交给播放列表展示。
     int best = 0;
     qint64 bestScore = -1;
-    for (int i = 0; i < candidates.size(); ++i) {
-        qint64 score = candidates.at(i).length;
-        if (isVideoName(candidates.at(i).path))
+    for (int i = 0; i < files.size(); ++i) {
+        qint64 score = files.at(i).length;
+        if (isVideoName(files.at(i).path))
             score += (qint64(1) << 40);
         if (score > bestScore) {
             bestScore = score;
             best = i;
         }
     }
-    m_fileOffset = candidates.at(best).offset;
-    m_fileLength = candidates.at(best).length;
+    m_files = files;
+    m_selectedFileIndex = best;
+    m_fileOffset = 0;
+    for (int i = 0; i < best; ++i)
+        m_fileOffset += m_files.at(i).length;
+    m_fileLength = m_files.at(best).length;
     if (m_fileLength <= 0) {
         *error = QStringLiteral("种子里没有可播放的内容");
         return false;
@@ -647,9 +713,10 @@ bool TorrentEngine::applyInfoDict(const QByteArray& infoBytes, QString* error)
     m_firstPiece = int(m_fileOffset / m_pieceLength);
     m_lastPiece = int((m_fileOffset + m_fileLength - 1) / m_pieceLength);
     m_title = m_name.isEmpty() ? QStringLiteral("种子视频") : m_name;
-    if (candidates.size() > 1)
-        m_title += QStringLiteral(" · ") + QFileInfo(candidates.at(best).path).fileName();
+    if (m_files.size() > 1)
+        m_title += QStringLiteral(" · ") + QFileInfo(m_files.at(best).path).fileName();
     m_haveMetadata = true;
+    emit metadataReady(m_name.isEmpty() ? m_title : m_name, m_files);
     return true;
 }
 
@@ -665,6 +732,16 @@ void TorrentEngine::beginDownload()
     m_finished = false;
     m_playbackStarted = false;
     m_lastProgressAt = 0;
+    m_dataStartedAt = nowMs();
+    m_lastDataAt = m_dataStartedAt;
+    m_noProgressNoticeShown = false;
+    // 切换文件或刚开始下载时，旧分块请求已经失效，不能占着 peer 不放。
+    for (PeerConn* conn : m_peers) {
+        conn->piece = -1;
+        conn->pieceData.clear();
+        conn->nextBlock = 0;
+        conn->outstanding = 0;
+    }
 
     if (!m_stream)
         m_stream = new StreamServer(this);
@@ -912,6 +989,7 @@ void TorrentEngine::addPeer(const QByteArray& ip, quint16 port)
     m_knownPeers.insert(key);
 
     auto* conn = new PeerConn;
+    conn->key = key;
     conn->lastRead = nowMs();
     auto* socket = new QTcpSocket(this);
     conn->socket = socket;
@@ -948,6 +1026,9 @@ void TorrentEngine::dropPeer(PeerConn* conn)
     const int index = m_peers.indexOf(conn);
     if (index >= 0)
         m_peers.removeAt(index);
+    // tracker 后续轮次可能再次返回同一个 peer；掉线后必须允许重连。
+    if (!conn->key.isEmpty())
+        m_knownPeers.remove(conn->key);
     if (conn->piece >= 0)
         m_inflight.remove(conn->piece);
     if (conn->socket) {
@@ -1195,6 +1276,7 @@ void TorrentEngine::finishPiece(PeerConn* conn, int index, const QByteArray& dat
         QCryptographicHash::hash(data, QCryptographicHash::Sha1) == m_pieceHashes.at(index)) {
         m_completed.insert(index);
         m_pieceBytes.insert(index, data);
+        m_lastDataAt = nowMs();
         flushReadyPieces();
     }
     assignPiece(conn);
@@ -1380,6 +1462,33 @@ void TorrentEngine::onTick()
 
     if (m_finished || !m_active)
         return;
+
+    // 磁力链接只有先通过 BEP 9 换到 info 段，才可能有文件列表。
+    // 某些网络会屏蔽 UDP/tracker/DHT，这里给出明确反馈，避免列表长期空着却没有任何解释。
+    if (!m_haveMetadata) {
+        if (now - m_startedAt > 15000 && now - m_lastMetadataNoticeAt > 15000) {
+            m_lastMetadataNoticeAt = now;
+            emit statusMessage(QStringLiteral("仍在获取种子元数据…当前网络可能屏蔽 BT 的 UDP/tracker 流量。"));
+        }
+        if (now - m_startedAt > 90000) {
+            fail(QStringLiteral("90 秒内未获取到种子元数据，无法读取文件列表。"
+                                "当前网络可能屏蔽 BT 流量；如有 .torrent 文件，请直接添加该文件。"));
+            return;
+        }
+    }
+
+    if (m_haveMetadata && !m_playbackStarted) {
+        if (!m_noProgressNoticeShown && now - m_dataStartedAt > 12000 && m_downloaded == 0) {
+            m_noProgressNoticeShown = true;
+            emit statusMessage(QStringLiteral("种子信息已就绪，正在等待 peer 传输数据…"));
+        }
+        // 已连上 peer 不等于能下数据：给 choke、空 bitfield、失效 peer 一个明确出口。
+        if (now - m_lastDataAt > 60000) {
+            fail(QStringLiteral("种子信息已获取，但 60 秒内没有新的分块数据。"
+                                "请换一个种子或网络环境重试。"));
+            return;
+        }
+    }
 
     // 没 peer 了、也没下起来：再问一次 tracker / DHT。
     const bool hasTracker = !m_trackers.isEmpty();

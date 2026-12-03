@@ -5,27 +5,514 @@
 
 #include <QApplication>
 #include <QCheckBox>
-#include <QColorDialog>
 #include <QComboBox>
+#include <QCursor>
+#include <QDialog>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
+#include <QLinearGradient>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
+#include <QRegularExpressionValidator>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <cmath>
 
+namespace {
+
+// 自绘饱和度/明度色板：横轴为饱和度，纵轴为明度。
+class ColorPlane : public QWidget {
+public:
+    explicit ColorPlane(QWidget* parent = nullptr)
+        : QWidget(parent)
+    {
+        setMinimumHeight(150);
+        setCursor(Qt::CrossCursor);
+    }
+
+    std::function<void(const QColor&)> colorChanged;
+
+    int hue() const { return m_hue; }
+
+    QColor color() const { return QColor::fromHsvF(m_hue / 360.0, m_sat, m_val); }
+
+    void setColor(const QColor& color)
+    {
+        if (!color.isValid())
+            return;
+        const int hue = color.hsvHue();
+        if (hue >= 0)
+            m_hue = hue;
+        m_sat = color.hsvSaturationF();
+        m_val = color.valueF();
+        update();
+    }
+
+    void setHue(int hue)
+    {
+        hue = std::clamp(hue, 0, 359);
+        if (m_hue == hue)
+            return;
+        m_hue = hue;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF bounds = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath clip;
+        clip.addRoundedRect(bounds, 8, 8);
+        painter.setClipPath(clip);
+
+        QLinearGradient saturation(0, 0, width(), 0);
+        saturation.setColorAt(0.0, Qt::white);
+        saturation.setColorAt(1.0, QColor::fromHsv(m_hue, 255, 255));
+        painter.fillRect(rect(), saturation);
+
+        QLinearGradient brightness(0, 0, 0, height());
+        brightness.setColorAt(0.0, QColor(0, 0, 0, 0));
+        brightness.setColorAt(1.0, QColor(0, 0, 0, 255));
+        painter.fillRect(rect(), brightness);
+
+        painter.setClipping(false);
+        painter.setPen(QPen(QColor(255, 255, 255, 38), 1));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(bounds, 8, 8);
+
+        const QPointF marker(m_sat * (width() - 1), (1.0 - m_val) * (height() - 1));
+        painter.setPen(QPen(QColor(0, 0, 0, 170), 3));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(marker, 6, 6);
+        painter.setPen(QPen(Qt::white, 1.6));
+        painter.drawEllipse(marker, 6, 6);
+    }
+
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            updateFromPosition(event->position());
+            event->accept();
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (event->buttons() & Qt::LeftButton) {
+            updateFromPosition(event->position());
+            event->accept();
+        }
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton)
+            updateFromPosition(event->position());
+    }
+
+private:
+    void updateFromPosition(const QPointF& point)
+    {
+        m_sat = std::clamp(point.x() / std::max<qreal>(1.0, width() - 1.0), 0.0, 1.0);
+        m_val = 1.0 - std::clamp(point.y() / std::max<qreal>(1.0, height() - 1.0), 0.0, 1.0);
+        update();
+        if (colorChanged)
+            colorChanged(color());
+    }
+
+    int m_hue = 0;
+    qreal m_sat = 0.0;
+    qreal m_val = 1.0;
+};
+
+// 自绘色相条。
+class HueBar : public QWidget {
+public:
+    explicit HueBar(QWidget* parent = nullptr)
+        : QWidget(parent)
+    {
+        setFixedHeight(18);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+    std::function<void(int)> hueChanged;
+
+    int hue() const { return m_hue; }
+
+    void setHue(int hue)
+    {
+        hue = std::clamp(hue, 0, 359);
+        if (m_hue == hue)
+            return;
+        m_hue = hue;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF track = trackRect();
+        QLinearGradient gradient(track.topLeft(), track.topRight());
+        for (int i = 0; i <= 6; ++i)
+            gradient.setColorAt(i / 6.0, QColor::fromHsv((i * 60) % 360, 255, 255));
+
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(gradient);
+        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(255, 255, 255, 38), 1));
+        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2);
+
+        const qreal x = track.left() + (m_hue / 359.0) * track.width();
+        const QPointF marker(x, track.center().y());
+        painter.setPen(QPen(QColor(0, 0, 0, 150), 2));
+        painter.setBrush(QColor::fromHsv(m_hue, 255, 255));
+        painter.drawEllipse(marker, 6, 6);
+        painter.setPen(QPen(Qt::white, 2));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(marker, 6, 6);
+    }
+
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            updateFromPosition(event->position().x());
+            event->accept();
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (event->buttons() & Qt::LeftButton) {
+            updateFromPosition(event->position().x());
+            event->accept();
+        }
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton)
+            updateFromPosition(event->position().x());
+    }
+
+private:
+    QRectF trackRect() const { return QRectF(rect()).adjusted(8, 3, -8, -3); }
+
+    void updateFromPosition(qreal x)
+    {
+        const QRectF track = trackRect();
+        const qreal ratio =
+            std::clamp((x - track.left()) / std::max<qreal>(1.0, track.width()), 0.0, 1.0);
+        const int hue = static_cast<int>(std::lround(ratio * 359.0));
+        if (hue == m_hue)
+            return;
+        m_hue = hue;
+        update();
+        if (hueChanged)
+            hueChanged(m_hue);
+    }
+
+    int m_hue = 0;
+};
+
+// 自绘常用色速选。
+class SwatchRow : public QWidget {
+public:
+    explicit SwatchRow(QWidget* parent = nullptr)
+        : QWidget(parent)
+    {
+        m_colors = {QColor(255, 255, 255), QColor(206, 212, 224), QColor(0, 0, 0),
+                    QColor(255, 92, 92),   QColor(255, 159, 67),  QColor(255, 226, 120),
+                    QColor(123, 227, 139), QColor(111, 227, 255), QColor(110, 139, 255),
+                    QColor(176, 140, 255), QColor(255, 143, 199), QColor(255, 63, 108)};
+        setFixedHeight(52);
+        setCursor(Qt::PointingHandCursor);
+        setMouseTracking(true);
+    }
+
+    std::function<void(const QColor&)> selected;
+
+    void setCurrent(const QColor& color)
+    {
+        m_current = color;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        for (int i = 0; i < m_colors.size(); ++i) {
+            const QRectF cell = QRectF(cellRect(i)).adjusted(1, 1, -1, -1);
+            painter.setBrush(m_colors.at(i));
+            if (m_current.isValid() && m_colors.at(i).rgb() == m_current.rgb()) {
+                painter.setPen(QPen(QColor(0x7C, 0x5C, 0xFF), 2));
+            } else if (i == m_hover) {
+                painter.setPen(QPen(QColor(255, 255, 255, 150), 1.5));
+            } else {
+                painter.setPen(QPen(QColor(255, 255, 255, 34), 1));
+            }
+            painter.drawRoundedRect(cell, 6, 6);
+        }
+    }
+
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() != Qt::LeftButton)
+            return;
+        const int index = indexAt(event->position().toPoint());
+        if (index >= 0 && selected)
+            selected(m_colors.at(index));
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        const int index = indexAt(event->position().toPoint());
+        if (index != m_hover) {
+            m_hover = index;
+            update();
+        }
+    }
+
+    void leaveEvent(QEvent* event) override
+    {
+        if (m_hover != -1) {
+            m_hover = -1;
+            update();
+        }
+        QWidget::leaveEvent(event);
+    }
+
+private:
+    static constexpr int kColumns = 6;
+    static constexpr int kCellSize = 22;
+    static constexpr int kGap = 8;
+
+    QRect cellRect(int index) const
+    {
+        const int rows = (m_colors.size() + kColumns - 1) / kColumns;
+        const int totalWidth = kColumns * kCellSize + (kColumns - 1) * kGap;
+        const int totalHeight = rows * kCellSize + (rows - 1) * kGap;
+        const int left = (width() - totalWidth) / 2;
+        const int top = (height() - totalHeight) / 2;
+        return QRect(left + (index % kColumns) * (kCellSize + kGap),
+                     top + (index / kColumns) * (kCellSize + kGap), kCellSize, kCellSize);
+    }
+
+    int indexAt(const QPoint& point) const
+    {
+        for (int i = 0; i < m_colors.size(); ++i) {
+            if (cellRect(i).contains(point))
+                return i;
+        }
+        return -1;
+    }
+
+    QVector<QColor> m_colors;
+    QColor m_current;
+    int m_hover = -1;
+};
+
+class ColorPickerPopup : public QDialog {
+public:
+    explicit ColorPickerPopup(const QColor& initial, QWidget* parent = nullptr)
+        : QDialog(parent)
+        , m_selected(initial.isValid() ? initial : QColor(255, 255, 255))
+    {
+        setObjectName(QStringLiteral("colorPickerPopup"));
+        setWindowTitle(QStringLiteral("选择字幕颜色"));
+        setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+        setAutoFillBackground(true);
+        QPalette popupPalette = palette();
+        popupPalette.setColor(QPalette::Window, Qt::black);
+        setPalette(popupPalette);
+        setStyleSheet(QStringLiteral(
+            "QDialog#colorPickerPopup { background: #000000; border: 1px solid rgba(255,255,255,38);"
+            " border-radius: 14px; }"
+            "QLabel#colorPickerTitle { color: #F2F4FA; font-size: 14px; font-weight: 700; }"
+            "QLabel#colorPickerLabel { color: rgba(230,235,246,220); font-size: 12px; }"
+            "QLineEdit#hexInput { background: rgba(255,255,255,10); color: #FFFFFF;"
+            " border: 1px solid rgba(255,255,255,28); border-radius: 7px; padding: 5px 8px;"
+            " selection-background-color: #7C5CFF; }"
+            "QPushButton#colorPickerAction { background: rgba(255,255,255,14); color: #EDEFF5;"
+            " border: 1px solid rgba(255,255,255,24); border-radius: 8px; padding: 6px 16px; }"
+            "QPushButton#colorPickerAction:hover { background: rgba(255,255,255,26); }"
+            "QPushButton#colorPickerPrimary { background: #7C5CFF; color: white;"
+            " border: 1px solid #7C5CFF; border-radius: 8px; padding: 6px 16px; }"
+            "QPushButton#colorPickerPrimary:hover { background: #8D72FF; }"));
+
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(18, 16, 18, 18);
+        layout->setSpacing(12);
+
+        auto* titleRow = new QHBoxLayout;
+        titleRow->setContentsMargins(0, 0, 0, 0);
+        auto* title = new QLabel(QStringLiteral("选择字幕颜色"), this);
+        title->setObjectName(QStringLiteral("colorPickerTitle"));
+        titleRow->addWidget(title);
+        titleRow->addStretch(1);
+        auto* close = new IconButton(IconButton::Icon::Close, this);
+        close->setIconSize(12);
+        close->setFixedSize(24, 24);
+        connect(close, &QAbstractButton::clicked, this, &QDialog::reject);
+        titleRow->addWidget(close);
+        layout->addLayout(titleRow);
+
+        m_preview = new QLabel(this);
+        m_preview->setFixedHeight(54);
+        m_preview->setStyleSheet(QStringLiteral("border: 1px solid rgba(255,255,255,30);"
+                                                "border-radius: 9px;"));
+        layout->addWidget(m_preview);
+
+        m_plane = new ColorPlane(this);
+        m_plane->setFixedHeight(150);
+        layout->addWidget(m_plane);
+
+        m_hueBar = new HueBar(this);
+        layout->addWidget(m_hueBar);
+
+        m_swatches = new SwatchRow(this);
+        layout->addWidget(m_swatches);
+
+        auto* hexRow = new QHBoxLayout;
+        hexRow->setContentsMargins(0, 0, 0, 0);
+        auto* hexLabel = new QLabel(QStringLiteral("HEX"), this);
+        hexLabel->setObjectName(QStringLiteral("colorPickerLabel"));
+        m_hex = new QLineEdit(this);
+        m_hex->setObjectName(QStringLiteral("hexInput"));
+        m_hex->setMaxLength(7);
+        m_hex->setAlignment(Qt::AlignCenter);
+        m_hex->setValidator(new QRegularExpressionValidator(
+            QRegularExpression(QStringLiteral("#?[0-9A-Fa-f]{6}")), m_hex));
+        connect(m_hex, &QLineEdit::editingFinished, this, [this] { applyHex(); });
+        connect(m_hex, &QLineEdit::returnPressed, this, [this] { applyHex(); });
+        hexRow->addWidget(hexLabel);
+        hexRow->addWidget(m_hex, 1);
+        layout->addLayout(hexRow);
+
+        auto* buttons = new QHBoxLayout;
+        buttons->setContentsMargins(0, 0, 0, 0);
+        buttons->addStretch(1);
+        auto* cancel = new QPushButton(QStringLiteral("取消"), this);
+        cancel->setObjectName(QStringLiteral("colorPickerAction"));
+        auto* ok = new QPushButton(QStringLiteral("确定"), this);
+        ok->setObjectName(QStringLiteral("colorPickerPrimary"));
+        connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+        connect(ok, &QPushButton::clicked, this, &QDialog::accept);
+        buttons->addWidget(cancel);
+        buttons->addWidget(ok);
+        layout->addLayout(buttons);
+
+        m_plane->colorChanged = [this](const QColor& color) {
+            m_selected = color;
+            syncOutput();
+        };
+        m_hueBar->hueChanged = [this](int hue) {
+            m_plane->setHue(hue);
+            m_selected = m_plane->color();
+            syncOutput();
+        };
+        m_swatches->selected = [this](const QColor& color) {
+            m_selected = color;
+            syncAll();
+        };
+
+        setFixedWidth(300);
+        syncAll();
+    }
+
+    QColor selectedColor() const { return m_selected; }
+
+private:
+    void syncAll()
+    {
+        m_plane->setColor(m_selected);
+        m_hueBar->setHue(m_plane->hue());
+        syncOutput();
+    }
+
+    void syncOutput()
+    {
+        const QSignalBlocker blocker(m_hex);
+        m_hex->setText(m_selected.name(QColor::HexRgb).toUpper());
+        m_preview->setStyleSheet(
+            QStringLiteral("background: %1; border: 1px solid rgba(255,255,255,30);"
+                           "border-radius: 9px;")
+                .arg(m_selected.name(QColor::HexRgb)));
+        m_swatches->setCurrent(m_selected);
+    }
+
+    void applyHex()
+    {
+        QString text = m_hex->text().trimmed();
+        if (!text.startsWith(QLatin1Char('#')))
+            text.prepend(QLatin1Char('#'));
+        const QColor parsed(text);
+        if (parsed.isValid()) {
+            m_selected = parsed;
+            syncAll();
+        } else {
+            const QSignalBlocker blocker(m_hex);
+            m_hex->setText(m_selected.name(QColor::HexRgb).toUpper());
+        }
+    }
+
+    QColor m_selected;
+    ColorPlane* m_plane = nullptr;
+    HueBar* m_hueBar = nullptr;
+    SwatchRow* m_swatches = nullptr;
+    QLabel* m_preview = nullptr;
+    QLineEdit* m_hex = nullptr;
+};
+
+QColor pickSubtitleColor(const QColor& initial, QWidget* parent)
+{
+    ColorPickerPopup dialog(initial, parent);
+    dialog.adjustSize();
+    const QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const QRect screenRect = screen->availableGeometry();
+    const QPoint desired = QCursor::pos() - QPoint(dialog.width() / 2, dialog.height());
+    dialog.move(std::max(screenRect.left() + 8,
+                         std::min(desired.x(), screenRect.right() - dialog.width() - 8)),
+                std::max(screenRect.top() + 8,
+                         std::min(desired.y(), screenRect.bottom() - dialog.height() - 8)));
+    if (dialog.exec() == QDialog::Accepted)
+        return dialog.selectedColor();
+    return QColor();
+}
+
+} // namespace
+
 SettingsPanel::SettingsPanel(QWidget* parent)
     : QFrame(parent)
 {
     setWindowFlags(Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-    setAttribute(Qt::WA_TranslucentBackground, true);
+    setAttribute(Qt::WA_TranslucentBackground, false);
+    setAutoFillBackground(true);
+    QPalette panelPalette = palette();
+    panelPalette.setColor(QPalette::Window, Qt::black);
+    setPalette(panelPalette);
     setObjectName(QStringLiteral("settingsPanel"));
     setStyleSheet(QStringLiteral(
-        "QFrame#settingsPanel { background-color: #1A1A1F;"
+        "QFrame#settingsPanel { background-color: #000000;"
         " border: 1px solid rgba(255,255,255,32); border-radius: 16px; }"
         "QLabel#panelTitle { color: #F2F4FA; font-size: 14px; font-weight: 700; }"
         "QLabel#panelHint { color: rgba(255,255,255,95); font-size: 11px; }"
@@ -158,7 +645,8 @@ void SettingsPanel::showPicture(const QPoint& anchor, int brightness, int contra
 }
 
 void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const QColor& color,
-                                 bool colorOverride, int position, double offsetPercent)
+                                 bool colorOverride, int position, double offsetPercent,
+                                 bool enabled, double outlineScale, bool outlineOverride)
 {
     clearContent();
 
@@ -167,8 +655,19 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
     m_colorOverride = colorOverride;
     m_position = position;
     m_offset = offsetPercent;
+    m_enabled = enabled;
+    m_outlineScale = outlineScale;
+    m_outlineOverride = outlineOverride;
 
     m_content->addWidget(makeSectionTitle(QStringLiteral("字幕设置")));
+
+    auto* visibilityBox = new QCheckBox(QStringLiteral("显示字幕"), this);
+    visibilityBox->setChecked(m_enabled);
+    connect(visibilityBox, &QCheckBox::toggled, this, [this](bool checked) {
+        m_enabled = checked;
+        emit subtitleVisibilityChanged(checked);
+    });
+    m_content->addWidget(visibilityBox);
 
     auto emitAppearance = [this] {
         emit subtitleAppearanceChanged(m_fontScale, m_color, m_colorOverride, m_position,
@@ -244,7 +743,7 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
     custom->setObjectName(QStringLiteral("miniAction"));
     custom->setCursor(Qt::PointingHandCursor);
     connect(custom, &QPushButton::clicked, this, [this, emitAppearance] {
-        const QColor chosen = QColorDialog::getColor(m_color, this, QStringLiteral("选择字幕颜色"));
+        const QColor chosen = pickSubtitleColor(m_color, this);
         if (chosen.isValid()) {
             m_color = chosen;
             m_colorOverride = true;
@@ -266,8 +765,23 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
     });
     m_content->addWidget(overrideBox);
 
+    int outline = static_cast<int>(std::lround(m_outlineScale * 100.0));
+    m_content->addWidget(makeSliderRow(
+        QStringLiteral("描边粗细"), 0, 30, outline, QStringLiteral("%"), &outline,
+        [this](int v) {
+            m_outlineScale = v / 100.0;
+            emit subtitleOutlineChanged(m_outlineScale, m_outlineOverride);
+        }));
+
+    auto* outlineOverrideBox = new QCheckBox(QStringLiteral("覆盖字幕自带描边"), this);
+    outlineOverrideBox->setChecked(m_outlineOverride);
+    connect(outlineOverrideBox, &QCheckBox::toggled, this, [this](bool checked) {
+        m_outlineOverride = checked;
+        emit subtitleOutlineChanged(m_outlineScale, m_outlineOverride);
+    });
+    m_content->addWidget(outlineOverrideBox);
+
     updateColorButtons();
-    appendAbout();
     positionPanel(anchor);
 }
 

@@ -13,10 +13,13 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     if (argc < 2) {
         qInfo() << "usage: resolve_probe <url> [maxHeight]";
+        qInfo() << "       resolve_probe --episodes <url>";
         return 2;
     }
-    const QString url = QString::fromLocal8Bit(argv[1]);
-    const int maxHeight = argc > 2 ? QByteArray(argv[2]).toInt() : 0;
+    const bool episodesMode = QByteArray(argv[1]) == "--episodes";
+    const QString url =
+        QString::fromLocal8Bit(argv[episodesMode && argc > 2 ? 2 : 1]);
+    const int maxHeight = (!episodesMode && argc > 2) ? QByteArray(argv[2]).toInt() : 0;
 
     QElapsedTimer clock;
     clock.start();
@@ -31,6 +34,16 @@ int main(int argc, char** argv)
         qInfo().noquote() << "[FAILED]" << message;
         QTimer::singleShot(0, &app, [&app] { app.exit(1); });
     });
+    QObject::connect(&resolver, &UrlResolver::episodesReady,
+                     [&app, &clock](const QString& pageUrl, const QString& title,
+                                    const QList<UrlResolver::Episode>& episodes) {
+                         qInfo().noquote() << "[episodes] elapsed=" << clock.elapsed() << "ms"
+                                           << "count=" << episodes.size() << title;
+                         for (const UrlResolver::Episode& episode : episodes)
+                             qInfo().noquote() << "   " << episode.number << episode.title
+                                               << episode.url;
+                         QTimer::singleShot(0, &app, [&app] { app.exit(0); });
+                     });
     QObject::connect(&resolver, &UrlResolver::streamBuffered, [](qint64 bytes, int percent) {
         qInfo().noquote() << "[buffered]" << bytes / 1024 << "KB" << percent;
     });
@@ -53,6 +66,9 @@ int main(int argc, char** argv)
         app.exit(3);
     });
 
-    resolver.fetchPage(url);
+    if (episodesMode)
+        resolver.fetchEpisodes(url);
+    else
+        resolver.fetchPage(url);
     return app.exec();
 }

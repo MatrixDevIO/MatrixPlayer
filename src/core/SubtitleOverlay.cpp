@@ -68,6 +68,26 @@ void SubtitleOverlay::setVerticalOffset(double percent)
     update();
 }
 
+void SubtitleOverlay::setEnabled(bool enabled)
+{
+    if (m_enabled == enabled)
+        return;
+    m_enabled = enabled;
+    update();
+}
+
+void SubtitleOverlay::setOutlineScale(double scale)
+{
+    m_outlineScale = std::max(0.0, std::min(0.3, scale));
+    update();
+}
+
+void SubtitleOverlay::setOutlineOverride(bool enabled)
+{
+    m_outlineOverride = enabled;
+    update();
+}
+
 QRectF SubtitleOverlay::videoRect() const
 {
     const double w = width();
@@ -87,7 +107,7 @@ QRectF SubtitleOverlay::videoRect() const
 void SubtitleOverlay::paintEvent(QPaintEvent* event)
 {
     Q_UNUSED(event);
-    if (!m_service)
+    if (!m_service || !m_enabled)
         return;
 
     const QVector<SubtitleEvent> events = m_service->eventsAt(m_time);
@@ -201,9 +221,11 @@ void SubtitleOverlay::paintEvent(QPaintEvent* event)
         if (fill.alpha() == 0)
             fill.setAlpha(255);
 
-        double outlineWidth = item.hasOutline
-                                  ? item.outline * video.height() / 1080.0
-                                  : pixelSize * 0.09;
+        double outlineWidth = m_outlineOverride
+                                  ? pixelSize * m_outlineScale
+                                  : (item.hasOutline
+                                         ? item.outline * video.height() / 1080.0
+                                         : pixelSize * 0.09);
         outlineWidth = std::max(0.0, std::min(pixelSize * 0.3, outlineWidth));
 
         for (int i = 0; i < lines.size(); ++i) {

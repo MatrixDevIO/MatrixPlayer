@@ -40,7 +40,7 @@ A cross-platform local video player built with **Qt 6 QWidget + FFmpeg + SDL2 + 
 - Quality switching for site videos (YouTube / Bilibili / iQIYI / Tencent Video / Youku): 自动 / 360p / 480p / 720p / 1080p / best from the control bar or the context menu, resuming at the previous position
 - Fully custom dark “Open Video” dialog: places sidebar, breadcrumb, file list, type filter, multi-select, folder mode
 - Paste-to-play: clipboard monitoring and a unified URL input recognize public direct links / HLS and video pages from YouTube, Bilibili, iQIYI, Tencent Video and Youku; site links are resolved by the bundled yt-dlp (progressive streams play directly, otherwise audio/video are downloaded and merged first) and played in the built-in player; series / multi-part videos expand inline in the playlist, where episodes can be played, selected for batch download, or downloaded as a whole; share pages only show their title and cover, with no login / membership / DRM bypass
-- BitTorrent / magnet playback: open or drop a `.torrent` file, or paste a `magnet:` link. A built-in sequential downloader fetches pieces in order and starts streaming after roughly 4 MB is buffered (torrents are not added to the playlist). Peers are discovered via HTTP(S) trackers, UDP trackers (BEP 15) and DHT (BEP 5), so trackerless magnets work too; for multi-file torrents the largest video file is played, and downloading stops once complete (no long-term seeding)
+- BitTorrent / magnet playback: open or drop a `.torrent` file, or paste a `magnet:` link. A built-in sequential downloader fetches pieces in order and starts streaming after roughly 4 MB is buffered. Torrents appear in the playlist as expandable file groups, and clicking a file switches playback. Peers are discovered via HTTP(S) trackers, UDP trackers (BEP 15) and DHT (BEP 5), so trackerless magnets work too; for multi-file torrents the largest video file is selected by default, and downloading stops once complete (no long-term seeding)
 - Playback position persisted with QSettings and resumed when the same file is reopened
 - SRT / ASS subtitles with font size, color, vertical offset and toggle
 - MKV multi-audio-track detection and switching
@@ -238,6 +238,7 @@ QQ Player key bindings; key auto-repeat is ignored inside the video window and I
 | Ctrl+O | Open file |
 | Ctrl+F | Open folder |
 | Ctrl+U | Open a network link |
+| Ctrl+M | Play a magnet link |
 | Ctrl+V | Paste a link and play |
 | Ctrl+L | Show / hide playlist |
 | Ctrl+0 | Reset speed to 1.0× |

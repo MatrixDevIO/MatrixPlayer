@@ -33,12 +33,13 @@ namespace {
 QLabel* makeTimeLabel(QWidget* parent)
 {
     auto* label = new QLabel(QStringLiteral("--:--"), parent);
-    label->setMinimumWidth(48);
+    label->setMinimumWidth(62);
     label->setAlignment(Qt::AlignCenter);
     QFont font = label->font();
-    font.setPixelSize(12);
+    font.setPixelSize(15);
+    font.setWeight(QFont::Bold);
     label->setFont(font);
-    label->setStyleSheet(QStringLiteral("color: rgba(210,216,230,190);"));
+    label->setStyleSheet(QStringLiteral("color: rgba(228,233,244,230);"));
     return label;
 }
 
@@ -68,10 +69,11 @@ ControlBar::ControlBar(QWidget* parent)
     seekRow->setContentsMargins(0, 0, 0, 0);
     seekRow->setSpacing(10);
     m_currentTime = makeTimeLabel(this);
-    m_currentTime->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    // SeekSlider 的轨道贴着控件底部，时间文字也改为底对齐，视觉上落在同一条水平线上。
+    m_currentTime->setAlignment(Qt::AlignRight | Qt::AlignBottom);
     m_seekSlider = new SeekSlider(this);
     m_totalTime = makeTimeLabel(this);
-    m_totalTime->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_totalTime->setAlignment(Qt::AlignLeft | Qt::AlignBottom);
     seekRow->addWidget(m_currentTime);
     seekRow->addWidget(m_seekSlider, 1);
     seekRow->addWidget(m_totalTime);

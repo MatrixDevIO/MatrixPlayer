@@ -69,9 +69,12 @@ QStringList PlaylistManager::videoFilters()
 bool PlaylistManager::isNetworkUrl(const QString& path)
 {
     const QUrl url(path);
+    const QString scheme = url.scheme().toLower();
+    // magnet: 没有 host（信息都在查询参数里），不能走下面的 host 判定。
+    if (scheme == QStringLiteral("magnet"))
+        return url.isValid() && path.startsWith(QStringLiteral("magnet:"), Qt::CaseInsensitive);
     if (!url.isValid() || url.host().isEmpty())
         return false;
-    const QString scheme = url.scheme().toLower();
     return scheme == QStringLiteral("http") || scheme == QStringLiteral("https") ||
            scheme == QStringLiteral("rtsp") || scheme == QStringLiteral("rtmp") ||
            scheme == QStringLiteral("rtsps") || scheme == QStringLiteral("mms");
@@ -112,7 +115,8 @@ int PlaylistManager::addFile(const QString& file)
 {
     const bool network = isNetworkUrl(file);
     const QString absolute = network ? file.trimmed() : QFileInfo(file).absoluteFilePath();
-    if (!network && (!QFileInfo::exists(absolute) || !isVideoFile(absolute)))
+    const bool torrent = absolute.endsWith(QStringLiteral(".torrent"), Qt::CaseInsensitive);
+    if (!network && (!QFileInfo::exists(absolute) || (!isVideoFile(absolute) && !torrent)))
         return -1;
 
     const int existing = m_files.indexOf(absolute);
@@ -133,7 +137,8 @@ int PlaylistManager::addFiles(const QStringList& files)
     for (const QString& file : files) {
         const bool network = isNetworkUrl(file);
         const QString absolute = network ? file.trimmed() : QFileInfo(file).absoluteFilePath();
-        if (!network && (!QFileInfo::exists(absolute) || !isVideoFile(absolute)))
+        const bool torrent = absolute.endsWith(QStringLiteral(".torrent"), Qt::CaseInsensitive);
+        if (!network && (!QFileInfo::exists(absolute) || (!isVideoFile(absolute) && !torrent)))
             continue;
         if (seen.contains(absolute))
             continue;

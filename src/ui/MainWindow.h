@@ -42,8 +42,9 @@ public:
 
     void openPath(const QString& path);
     void openPath(const QString& path, bool directHls);
-    // 种子 / 磁力链接直接播放（不写入播放列表，边下边播）。
-    void playTorrent(const QString& source);
+    // 种子 / 磁力链接：加入播放列表分组，边下边播。
+    void playTorrent(const QString& source, int fileIndex = -1);
+    void playTorrentFile(const QString& token, const QString& title);
     bool enterWallpaperMode();
     void exitWallpaperMode(bool showWindow = true);
     bool isWallpaperMode() const { return m_wallpaperMode; }
@@ -74,6 +75,8 @@ private:
     void openFolderDialog();
     void pasteClipboardUrl();
     void openUrlDialog(bool addOnly = false);
+    // 输入磁力链接的弹窗：确认后直接交给 BT 引擎边下边播。
+    void openMagnetDialog();
     void handleUrl(const QString& text);
     void addUrl(const QString& text);
 
@@ -180,6 +183,8 @@ private:
     UrlResolver* m_urlResolver = nullptr;
     // 种子 / 磁力链接：顺序下载 + 边下边播。
     TorrentEngine* m_torrent = nullptr;
+    QString m_torrentSource;
+    int m_pendingTorrentFileIndex = -1;
     // 当前种子给出的本地流地址（playDirect 里用来区分「种子自己的流」和别的直链）。
     QString m_torrentStreamUrl;
     QString m_lastClipboardUrl;
@@ -237,6 +242,15 @@ private:
     WindowState m_stateBeforeFullscreen = WindowState::Normal;
     bool isFullscreenState() const { return m_windowState == WindowState::FullScreen; }
     void applyWindowState(WindowState state);
+    // 最大化判定：状态机 / Qt 标志 / 系统 IsZoomed 任一成立即可，
+    // 避免全屏往返后 Qt 标志丢失导致「还原」被当成「最大化」。
+    bool isZoomedState() const;
+    bool isNativeMaximized() const;
+    // 「还原」时的目标几何：优先 Qt 记录的普通几何，其次是自己的快照，
+    // 都没有就给一个居中的默认尺寸。
+    QRect restoreTargetGeometry() const;
+    // 窗口状态切换过程中屏蔽普通几何快照，防止把全屏/最大化尺寸记成普通尺寸。
+    bool m_windowTransition = false;
 
     bool m_playlistVisible = true;
     bool m_playlistVisibleBeforeFullscreen = true;

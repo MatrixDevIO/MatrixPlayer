@@ -43,6 +43,9 @@ public:
         QString title;
         QString url;
         int number = 0;
+        // 种子文件子项使用：副标题（大小）与原始字节数。
+        QString subtitle;
+        qint64 sizeBytes = 0;
     };
 
     struct PagePreview {

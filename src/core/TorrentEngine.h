@@ -32,6 +32,8 @@ public:
 
     // 判断输入是不是种子：magnet: 链接或本地 .torrent 文件。
     static bool looksLikeTorrent(const QString& text);
+    // 元数据到达前也能显示可识别的列表标题。
+    static QString displayName(const QString& source);
 
     // 开始获取并准备播放；source 为 .torrent 路径或 magnet 链接。
     void start(const QString& source);
@@ -39,9 +41,21 @@ public:
 
     bool isActive() const { return m_active; }
 
+    struct File {
+        QString path;
+        qint64 length = 0;
+    };
+
+    const QList<File>& files() const { return m_files; }
+    int selectedFileIndex() const { return m_selectedFileIndex; }
+    // 切换到种子里的另一个文件：重新建立顺序下载窗口，再发一次 ready。
+    void selectFile(int index);
+
 signals:
     void statusMessage(const QString& message);
     void failed(const QString& message);
+    // info 段拿到后立即发，播放列表据此生成「种子名 → 文件列表」分组。
+    void metadataReady(const QString& title, const QList<File>& files);
     // 缓冲够了，可以开播：streamUrl 为本地流地址。
     void ready(const QString& streamUrl, const QString& title);
     void progress(qint64 downloadedBytes, qint64 totalBytes);
@@ -96,7 +110,9 @@ private:
     int m_pieceCount = 0;
     QList<QByteArray> m_pieceHashes;
     QStringList m_trackers;
-    // 选中的文件在种子里的字节范围（多文件种子只看这一个文件）。
+    QList<File> m_files;
+    int m_selectedFileIndex = -1;
+    // 选中的文件在种子里的字节范围（多文件种子一次只播一个文件）。
     qint64 m_fileOffset = 0;
     qint64 m_fileLength = 0;
     int m_firstPiece = 0;
@@ -126,5 +142,9 @@ private:
     QList<QByteArray> m_metaPieces;
     int m_metaGot = 0;
     qint64 m_startedAt = 0;
+    qint64 m_lastMetadataNoticeAt = 0;
     qint64 m_lastProgressAt = 0;
+    qint64 m_dataStartedAt = 0;
+    qint64 m_lastDataAt = 0;
+    bool m_noProgressNoticeShown = false;
 };
