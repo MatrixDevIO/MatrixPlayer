@@ -158,6 +158,11 @@ private:
     void startNextTitleFetch();
     void handleTitleProcessFinished(QProcess* process);
     void handleEpisodesFinished(QProcess* process);
+    // B 站：yt-dlp 的 --flat-playlist 只给分集地址，不给标题；
+    // 这里再查一次 B 站公开接口，把分P名 / 剧集名补全后再发给 UI。
+    void fetchBilibiliEpisodeTitles(const QString& pageUrl, const QString& title,
+                                    const QList<Episode>& episodes);
+    void handleBilibiliEpisodeTitles(QNetworkReply* reply);
     // 爱奇艺：播放页已改成纯 JS 渲染 + 请求签名，yt-dlp 的提取器拿不到地址。
     // 这里自己走两步：先取服务端渲染页里的 tvid，再用带签名的 dash 接口换 m3u8。
     void resolveIQiyi(const QString& pageUrl);
@@ -194,6 +199,10 @@ private:
     QTimer* m_episodeTimer = nullptr;
     QString m_episodePageUrl;
     bool m_episodeTimedOut = false;
+    QNetworkReply* m_biliEpisodesReply = nullptr;
+    QString m_biliEpisodesPageUrl;
+    QString m_biliEpisodesTitle;
+    QList<Episode> m_biliEpisodes;
     QString m_titlePageUrl;
     QStringList m_titleQueue;
     bool m_titleTimedOut = false;

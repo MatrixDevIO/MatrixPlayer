@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布
+## v1.0.2 (2026-12-03)
 
 ### 新增
 
@@ -15,6 +15,31 @@
 - 站点解析子进程统一剔除外部注入的 `http_proxy` / `https_proxy` / `all_proxy`，避免国内站点被失效代理拖死。
 - **B 站等站点进度条拖不动**：边下边播的管道容器没有索引，`PlayerEngine::seekableChanged(false)` 会把 `handleMediaOpened` 刚设好的可拖状态覆盖掉，滑块被直接禁用。现在边下边播期间滑块保持可拖，拖动 / 左右键快进会记住目标位置，缓冲完成后自动切到已下载的本地文件并跳过去；同时修掉了「小视频下载先于开播完成、缓存路径被误清空」导致进度条一直不可用的情况。
 - **HLS 播放中途停住**：本地 m3u8 的分片读取偶发 EIO 被当成 EOF，画面停在某处不再前进。现在对瞬时读错误做有限次重试（最多 40 次 / 每次 200ms），并在播放本地清单时临时移除进程内的代理环境变量、放行 `httpproxy` 协议。
+- **字幕设置面板**：新增“显示字幕”开关、描边粗细与“覆盖字幕自带描边”；颜色选择改为自绘取色弹窗（饱和度 / 明度色板、色相条、常用色、HEX 输入），不再调用 Qt 内置 `QColorDialog`；面板移除版本信息显示。
+- **添加目录播放**：扫描目录由“替换播放列表”改为追加到现有列表并去重，原有条目全部保留；当前没有播放内容时，仍自动从新增的第一项开始播放。
+
+### 版本
+
+- 文档中的版本号表述（安装包文件名、示例命令、发布产物命名）更新为 `1.0.2`。
+
+### 产物
+
+| 文件 | 说明 |
+| --- | --- |
+| `dist/MatrixPlayer/` | 绿色版目录（免安装，直接运行 `MatrixPlayer.exe`） |
+| `dist/MatrixPlayer-1.0.2-win64.zip` | 绿色版压缩包 |
+| `dist/MatrixPlayer-Setup-1.0.2.exe` | Windows 安装包（NSIS，支持 `/S` 静默安装） |
+| `dist/SHA256SUMS-1.0.2.txt` | 产物校验值 |
+
+### 发布信息（待执行）
+
+- 建议 Tag：`v1.0.2`
+- 远程仓库：`https://github.com/MatrixDevIO/MatrixPlayer.git`（分支 `main`）
+- 远程现状：已存在 `1.0.0`、`1.0.1` 两个不带 `v` 前缀的 tag；`v1.0.2` 尚未创建。
+- 发布前需先提交当前工作区改动（PlaylistManager 及文档），再创建并推送 tag。
+- 需要用户提供 GitHub 写权限认证：
+  - 方式 A：安装 GitHub CLI 并执行 `gh auth login`；
+  - 方式 B：提供 Personal Access Token（classic 需 `repo`；fine-grained 需 Contents 读写 + Metadata 读）。
 
 ## v1.0.1 (2026-12-02)
 
@@ -35,14 +60,4 @@
 | `dist/MatrixPlayer-1.0.1-win64.zip` | 绿色版压缩包 |
 | `dist/MatrixPlayer-Setup-1.0.1.exe` | Windows 安装包（NSIS，支持 `/S` 静默安装） |
 | `dist/SHA256SUMS-1.0.1.txt` | 产物校验值 |
-
-### 发布信息（待执行）
-
-- 建议 Tag：`v1.0.1`
-- 远程仓库：`https://github.com/MatrixDevIO/MatrixPlayer.git`（已存在，分支 `main`）
-- 远程现状：已存在 `1.0.0`、`1.0.1` 两个不带 `v` 前缀的 tag；`v1.0.1` 尚未创建。
-- 发布前需先提交当前工作区改动（ControlBar / MainWindow / app.rc / 截图 / CHANGELOG），再创建并推送 tag。
-- 需要用户提供 GitHub 写权限认证：
-  - 方式 A：安装 GitHub CLI 并执行 `gh auth login`；
-  - 方式 B：提供 Personal Access Token（classic 需 `repo`；fine-grained 需 Contents 读写 + Metadata 读）。
 

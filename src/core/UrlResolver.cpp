@@ -497,6 +497,45 @@ QString episodeEntryUrl(const QString& pageUrl, const QJsonObject& entry)
     return QString();
 }
 
+// B 站分集条目（以及多 P 视频的单集地址）都只带链接：
+// 从中提取视频号（BV / av）或番剧编号（ss 季 / ep 集），供补标题时查询。
+struct BilibiliEpisodeRef {
+    enum class Kind { None, Video, Season, Episode };
+    Kind kind = Kind::None;
+    QString id;
+};
+
+BilibiliEpisodeRef bilibiliEpisodeRef(const QString& url)
+{
+    const QUrl parsed(url);
+    if (!isBilibiliHost(parsed.host()))
+        return {};
+
+    static const QRegularExpression episodeRe(
+        QStringLiteral("^/bangumi/play/ep(\\d+)(?:/.*)?$"));
+    static const QRegularExpression seasonRe(
+        QStringLiteral("^/bangumi/play/ss(\\d+)(?:/.*)?$"));
+    const auto episode = episodeRe.match(parsed.path());
+    if (episode.hasMatch())
+        return {BilibiliEpisodeRef::Kind::Episode, episode.captured(1)};
+    const auto season = seasonRe.match(parsed.path());
+    if (season.hasMatch())
+        return {BilibiliEpisodeRef::Kind::Season, season.captured(1)};
+
+    const QString videoId = bilibiliVideoId(parsed);
+    if (!videoId.isEmpty())
+        return {BilibiliEpisodeRef::Kind::Video, videoId};
+    return {};
+}
+
+// 多 P 地址的 ?p=N，缺省为第 1 P。
+int bilibiliPartNumber(const QUrl& url)
+{
+    const QString part = QUrlQuery(url).queryItemValue(QStringLiteral("p"));
+    static const QRegularExpression digitsRe(QStringLiteral("^\\d{1,4}$"));
+    return digitsRe.match(part).hasMatch() ? part.toInt() : 1;
+}
+
 QString findYtDlpExecutable()
 {
     const QString appDir = QCoreApplication::applicationDirPath();
@@ -1741,6 +1780,17 @@ void UrlResolver::fetchEpisodes(const QString& text)
         return;
     }
 
+    // 新一次分集探测开始时，丢弃上一次还没回来的补标题请求。
+    if (m_biliEpisodesReply) {
+        m_biliEpisodesReply->disconnect(this);
+        m_biliEpisodesReply->abort();
+        m_biliEpisodesReply->deleteLater();
+        m_biliEpisodesReply = nullptr;
+    }
+    m_biliEpisodesPageUrl.clear();
+    m_biliEpisodesTitle.clear();
+    m_biliEpisodes.clear();
+
     if (isTencentAlbumUrl(pageUrl)) {
         if (m_tencentEpisodesReply) {
             m_tencentEpisodesReply->abort();
@@ -1919,6 +1969,166 @@ void UrlResolver::handleEpisodesFinished(QProcess* process)
             episodes.append(episode);
         }
     }
+
+    // B 站的分 P / 番剧条目在 --flat-playlist 结果里没有标题，
+    // 先查公开接口补全，避免列表里出现一排空白行。
+    if (!episodes.isEmpty() && isBilibiliUrl(pageUrl)) {
+        bool hasTitle = false;
+        for (const Episode& episode : std::as_const(episodes)) {
+            if (!episode.title.trimmed().isEmpty()) {
+                hasTitle = true;
+                break;
+            }
+        }
+        if (!hasTitle) {
+            fetchBilibiliEpisodeTitles(pageUrl, title, episodes);
+            return;
+        }
+    }
+
+    emit episodesReady(pageUrl, title, episodes);
+}
+
+void UrlResolver::fetchBilibiliEpisodeTitles(const QString& pageUrl, const QString& title,
+                                             const QList<Episode>& episodes)
+{
+    if (m_biliEpisodesReply) {
+        m_biliEpisodesReply->disconnect(this);
+        m_biliEpisodesReply->abort();
+        m_biliEpisodesReply->deleteLater();
+        m_biliEpisodesReply = nullptr;
+    }
+
+    // 页面本身（多 P / 番剧）就带编号；短链则从分集地址上取。
+    BilibiliEpisodeRef ref = bilibiliEpisodeRef(pageUrl);
+    if (ref.kind == BilibiliEpisodeRef::Kind::None && !episodes.isEmpty())
+        ref = bilibiliEpisodeRef(episodes.first().url);
+    if (ref.kind == BilibiliEpisodeRef::Kind::None) {
+        emit episodesReady(pageUrl, title, episodes);
+        return;
+    }
+    // 多 P 的标题按 ?p=N 对齐，只处理属于同一个视频的条目；
+    // 合集里混着不同视频时保持 yt-dlp 的结果，避免张冠李戴。
+    if (ref.kind == BilibiliEpisodeRef::Kind::Video) {
+        for (const Episode& episode : std::as_const(episodes)) {
+            const BilibiliEpisodeRef item = bilibiliEpisodeRef(episode.url);
+            if (item.kind != ref.kind || item.id != ref.id) {
+                emit episodesReady(pageUrl, title, episodes);
+                return;
+            }
+        }
+    }
+
+    QString apiUrl;
+    if (ref.kind == BilibiliEpisodeRef::Kind::Video) {
+        apiUrl = ref.id.startsWith(QStringLiteral("av"))
+                     ? QStringLiteral("https://api.bilibili.com/x/web-interface/view?aid=%1")
+                           .arg(ref.id.mid(2))
+                     : QStringLiteral("https://api.bilibili.com/x/web-interface/view?bvid=%1")
+                           .arg(ref.id);
+    } else if (ref.kind == BilibiliEpisodeRef::Kind::Season) {
+        apiUrl = QStringLiteral("https://api.bilibili.com/pgc/view/web/season?season_id=%1")
+                     .arg(ref.id);
+    } else {
+        // 单集链接同样返回整季，才能拿到同季每一集的名称。
+        apiUrl = QStringLiteral("https://api.bilibili.com/pgc/view/web/season?ep_id=%1")
+                     .arg(ref.id);
+    }
+
+    m_biliEpisodesPageUrl = pageUrl;
+    m_biliEpisodesTitle = title;
+    m_biliEpisodes = episodes;
+
+    QNetworkRequest request = makeRequest(QUrl(apiUrl));
+    request.setRawHeader("Accept", "application/json, text/plain, */*");
+    request.setRawHeader("Referer", "https://www.bilibili.com/");
+    QNetworkReply* reply = m_network->get(request);
+    m_biliEpisodesReply = reply;
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply] { handleBilibiliEpisodeTitles(reply); });
+}
+
+void UrlResolver::handleBilibiliEpisodeTitles(QNetworkReply* reply)
+{
+    if (reply != m_biliEpisodesReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_biliEpisodesReply = nullptr;
+
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const bool ok = reply->error() == QNetworkReply::NoError && status < 400;
+    const QByteArray data = reply->readAll();
+    reply->deleteLater();
+
+    const QString pageUrl = m_biliEpisodesPageUrl;
+    const QString title = m_biliEpisodesTitle;
+    QList<Episode> episodes = m_biliEpisodes;
+    m_biliEpisodesPageUrl.clear();
+    m_biliEpisodesTitle.clear();
+    m_biliEpisodes.clear();
+
+    if (!ok || data.isEmpty()) {
+        emit episodesReady(pageUrl, title, episodes);
+        return;
+    }
+
+    const QJsonObject root = QJsonDocument::fromJson(data).object();
+    // 普通投稿接口把数据放在 data，番剧接口放在 result。
+    QJsonObject result = root.value(QStringLiteral("result")).toObject();
+    if (result.isEmpty())
+        result = root.value(QStringLiteral("data")).toObject();
+
+    // 普通投稿：pages[].page 对应 ?p=N，名称为 part。
+    QHash<int, QString> partNames;
+    for (const QJsonValue& value : result.value(QStringLiteral("pages")).toArray()) {
+        if (!value.isObject())
+            continue;
+        const QJsonObject page = value.toObject();
+        const int number = page.value(QStringLiteral("page")).toInt();
+        const QString part = page.value(QStringLiteral("part")).toString().trimmed();
+        if (number > 0 && !part.isEmpty())
+            partNames.insert(number, part);
+    }
+
+    // 番剧 / 影视：episodes[].id 对应 ep 编号，long_title 比 title（纯序号）更具体。
+    QHash<QString, QString> episodeNames;
+    QList<QString> orderedNames;
+    for (const QJsonValue& value : result.value(QStringLiteral("episodes")).toArray()) {
+        if (!value.isObject())
+            continue;
+        const QJsonObject item = value.toObject();
+        QString name = item.value(QStringLiteral("long_title")).toString().trimmed();
+        if (name.isEmpty())
+            name = item.value(QStringLiteral("title")).toString().trimmed();
+        if (name.isEmpty())
+            continue;
+        orderedNames.append(name);
+        const qint64 id = item.value(QStringLiteral("id")).toVariant().toLongLong();
+        if (id > 0)
+            episodeNames.insert(QString::number(id), name);
+    }
+
+    int orderedIndex = 0;
+    for (Episode& episode : episodes) {
+        if (!episode.title.trimmed().isEmpty())
+            continue;
+        const BilibiliEpisodeRef ref = bilibiliEpisodeRef(episode.url);
+        if (ref.kind == BilibiliEpisodeRef::Kind::Video) {
+            const QString name = partNames.value(bilibiliPartNumber(QUrl(episode.url)));
+            if (!name.isEmpty())
+                episode.title = name;
+        } else if (ref.kind == BilibiliEpisodeRef::Kind::Episode) {
+            const QString name = episodeNames.value(ref.id);
+            if (!name.isEmpty())
+                episode.title = name;
+        } else if (orderedIndex < orderedNames.size()) {
+            // 地址里没有编号（极少数整季条目）：按接口返回顺序对齐。
+            episode.title = orderedNames.at(orderedIndex);
+        }
+        ++orderedIndex;
+    }
+
     emit episodesReady(pageUrl, title, episodes);
 }
 

@@ -166,8 +166,10 @@ int PlaylistManager::scanDirectory(const QString& directory, bool recursive)
     if (found.isEmpty())
         return 0;
 
-    setFiles(found);
-    return m_files.size();
+    // 追加到已有列表，保留原有条目并去重；返回本次新增数量。
+    const int before = m_files.size();
+    addFiles(found);
+    return m_files.size() - before;
 }
 
 void PlaylistManager::clear()

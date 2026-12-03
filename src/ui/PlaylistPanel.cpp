@@ -743,11 +743,16 @@ void PlaylistPanel::rebuildItems()
             episodeItem->setData(RowTypeRole, static_cast<int>(PlaylistRowType::Episode));
             episodeItem->setData(EpisodeNumberRole, episode.number);
             episodeItem->setData(GroupUrlRole, file);
-            episodeItem->setData(TitleRole, episode.title);
+            // 站点没返回分集名称时用序号兜底，避免列表里出现空白标题。
+            QString episodeTitle = episode.title.trimmed();
+            if (episodeTitle.isEmpty() ||
+                episodeTitle == QString::number(episode.number))
+                episodeTitle = QStringLiteral("第 %1 集").arg(episode.number);
+            episodeItem->setData(TitleRole, episodeTitle);
             episodeItem->setFlags(episodeItem->flags() | Qt::ItemIsUserCheckable);
             episodeItem->setCheckState(m_selectedEpisodes.contains(episode.url) ? Qt::Checked
                                                                                 : Qt::Unchecked);
-            episodeItem->setToolTip(episode.title + QLatin1Char('\n') + episode.url);
+            episodeItem->setToolTip(episodeTitle + QLatin1Char('\n') + episode.url);
         }
 
         auto* selectedItem = new QListWidgetItem(m_list);

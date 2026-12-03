@@ -21,6 +21,7 @@ public:
     void setFiles(const QStringList& files);
     int addFile(const QString& file);
     int addFiles(const QStringList& files);
+    // 扫描目录并将视频追加到现有列表（保留已有条目），返回新增数量。
     int scanDirectory(const QString& directory, bool recursive = true);
     void clear();
 

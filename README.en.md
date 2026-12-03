@@ -35,14 +35,14 @@ A cross-platform local video player built with **Qt 6 QWidget + FFmpeg + SDL2 + 
 
 - Play / pause / stop, seek by dragging the progress bar, volume, mute, fullscreen, window resize
 - 0.25× – 4× speed; audio is resampled through `SDL_AudioStream` to stay in sync
-- Open a single file, drag & drop, scan a folder into a playlist (optional recursion), previous / next
+- Open a single file, drag & drop, scan a folder and append it to the existing playlist (optional recursion, automatic de-duplication), previous / next
 - Playlist panel (“视频列表 · count”): add file / add folder / add video URL, sorting, five play modes (sequential / list loop / single loop / single play / random), remove a single video, clear; a vertical collapse handle on the left edge with persisted state
 - Quality switching for site videos (YouTube / Bilibili / iQIYI / Tencent Video / Youku): 自动 / 360p / 480p / 720p / 1080p / best from the control bar or the context menu, resuming at the previous position
 - Fully custom dark “Open Video” dialog: places sidebar, breadcrumb, file list, type filter, multi-select, folder mode
 - Paste-to-play: clipboard monitoring and a unified URL input recognize public direct links / HLS and video pages from YouTube, Bilibili, iQIYI, Tencent Video and Youku; site links are resolved by the bundled yt-dlp (progressive streams play directly, otherwise audio/video are downloaded and merged first) and played in the built-in player; series / multi-part videos expand inline in the playlist, where episodes can be played, selected for batch download, or downloaded as a whole; share pages only show their title and cover, with no login / membership / DRM bypass
 - BitTorrent / magnet playback: open or drop a `.torrent` file, or paste a `magnet:` link. A built-in sequential downloader fetches pieces in order and starts streaming after roughly 4 MB is buffered. Torrents appear in the playlist as expandable file groups, and clicking a file switches playback. Peers are discovered via HTTP(S) trackers, UDP trackers (BEP 15) and DHT (BEP 5), so trackerless magnets work too; for multi-file torrents the largest video file is selected by default, and downloading stops once complete (no long-term seeding)
 - Playback position persisted with QSettings and resumed when the same file is reopened
-- SRT / ASS subtitles with font size, color, vertical offset and toggle
+- SRT / ASS subtitles with font size, color, outline, vertical offset and visibility toggle; colors are chosen with a custom-painted picker (color plane / hue bar / swatches / HEX) instead of Qt's built-in color dialog
 - MKV multi-audio-track detection and switching
 - Save the current frame as PNG (`S`)
 - Download the current video: the control-bar download button, the context-menu “下载本视频…” entry or `Ctrl+D` saves it locally. Site videos and direct links are fetched and merged by the bundled yt-dlp (`avc1` + `m4a` when the target is `.mp4`), local files are copied; the dialog defaults to the Movies folder with the video title as filename, progress shows in the toast, and the download runs independently of playback. Expanded series support checked-episode and whole-series batch downloads.
@@ -94,7 +94,7 @@ src/
 │   ├── ControlBar           fixed bottom bar, seek bar, button groups
 │   ├── SeekSlider / VolumeSlider  custom sliders
 │   ├── PlaylistPanel        playlist panel + custom delegate
-│   ├── SettingsPanel        picture settings, hardware decoding toggle
+│   ├── SettingsPanel        picture settings, hardware decoding toggle, subtitle settings (custom color picker)
 │   ├── EmptyState           welcome page for an empty playlist
 │   ├── IntroScreen          QPainter timeline intro animation
 │   ├── BrandLogo            vector hexagon logo shared by icon / title bar / intro
@@ -167,7 +167,8 @@ Core principle: **when audio is present, the audio playback position is the mast
 
 - `SubtitleService` parses external `.srt` / `.ass` files into entries with start/end times; ASS style tags are stripped and only text is kept.
 - The UI thread looks up the active subtitle for the current playback position and hands it to `SubtitleOverlay` (transparent, click-through QWidget) which paints it with QPainter.
-- Font size, color, vertical position and visibility are adjustable from the subtitle menu; positions are computed as a ratio of the video area so they stay aligned after resizing and letterboxing.
+- The subtitle settings panel offers a “显示字幕” toggle, font size, position (top / middle / bottom), vertical offset, color, outline width and “覆盖字幕自带描边”; positions are computed as a ratio of the video area so they stay aligned after resizing and letterboxing. The panel no longer shows version information.
+- Color selection uses a fully custom-painted popup: a saturation / value plane, a hue bar, 12 preset swatches and a HEX input, with live preview and OK / Cancel, replacing Qt's built-in `QColorDialog`.
 - Embedded subtitle tracks are scanned in the background when media is opened and added to the subtitle menu.
 
 ## Overlay control bar and playlist
@@ -178,7 +179,7 @@ Core principle: **when audio is present, the audio playback position is the mast
 - **Play/pause button**: no background, a white play/pause glyph at 24 px; hovering shows only a subtle 6% white circular highlight.
 - **Playlist panel**:
   - Title shows “视频列表 · count”, updated live on add / clear.
-  - Header buttons: add (menu with add file / add folder / add video URL; URLs are added without starting playback), sort (name ascending / descending, natural order), play mode (sequential / list loop / single loop / single play / random, current mode checked in the menu), clear.
+  - Header buttons: add (menu with add file / add folder / add video URL; URLs are added without starting playback; adding a folder appends to the existing list with de-duplication and never clears it), sort (name ascending / descending, natural order), play mode (sequential / list loop / single loop / single play / random, current mode checked in the menu), clear.
   - Series and multi-part entries expand inline on double-click. Click an episode to play it, check episodes for a batch download, or download the whole group.
   - Remove a single video: a delete button appears on the right of the hovered row; you can also select a row and press `Delete`, or use “从列表移除” in the context menu.
   - A newly added site URL first shows a placeholder (or the episode title), then switches to the real video title once resolved; titles are persisted under `playlist/titles` in QSettings.
@@ -195,7 +196,7 @@ Core principle: **when audio is present, the audio playback position is the mast
 - Breadcrumb pills: click any level to jump; deep paths collapse to “first … last three” so pills never overlap; the `↑` button goes up (Backspace).
 - File list: custom delegate with a fixed 44 px row height (integer DPI conversion, `sizeHint` matching `gridSize`), 14 px title and 12 px secondary text; uniform line icons for folders and videos; light hover highlight, purple outlined selection; thin scrollbar.
 - Type filter, multi-select, double-click to enter a folder, Enter to confirm, `Ctrl+A` to select all; empty folders show “此文件夹没有可用的视频文件”.
-- “选择文件夹” switches to folder mode; confirming scans all videos in that folder into the playlist (optionally recursive) and sorts them naturally by file name.
+- “选择文件夹” switches to folder mode; confirming scans all videos in that folder and appends them to the existing playlist (optionally recursive, de-duplicated), sorted naturally by file name while keeping existing entries.
 
 ## Network links and paste-to-play
 
@@ -376,12 +377,12 @@ The installer consists of `installer/MatrixPlayer.nsi` and the custom Qt install
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ```
 
-The script builds and deploys `dist\MatrixPlayer`, builds the custom installer UI with windeployqt, then produces `dist\MatrixPlayer-Setup-1.0.1.exe` with NSIS.
+The script builds and deploys `dist\MatrixPlayer`, builds the custom installer UI with windeployqt, then produces `dist\MatrixPlayer-Setup-1.0.2.exe` with NSIS.
 
 - The whole UI is custom-painted: dark panel, logo, rounded corners, custom title bar and buttons, with no native Windows wizard controls. It is a single page (description + version + one Install button), followed by a progress page and a finish page with a launch button.
 - Default target is `$PROGRAMFILES64\MatrixPlayer`; without admin rights it falls back to `$LOCALAPPDATA\MatrixPlayer`, while an explicit `/D=` target is respected.
 - Creates desktop and start-menu shortcuts and ships an uninstaller.
-- Silent install is supported: `MatrixPlayer-Setup-1.0.1.exe /S` (optionally `/D=target`).
+- Silent install is supported: `MatrixPlayer-Setup-1.0.2.exe /S` (optionally `/D=target`).
 
 ## Packaging notes
 
