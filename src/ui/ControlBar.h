@@ -21,8 +21,10 @@ public:
     void setPlaying(bool playing);
     void setTime(qint64 positionMs, qint64 durationMs);
     void setScrubTime(qint64 positionMs);
+    void setSeekable(bool seekable);
     void setVolume(int volume, bool muted);
     void setSpeed(double speed);
+    void setQuality(const QString& label, bool enabled);
     void setPlaylistVisible(bool visible);
     void setFullscreen(bool fullscreen);
     void setLoopMode(int mode); // 0 顺序 1 列表 2 单个循环 3 单个播放 4 随机
@@ -41,6 +43,7 @@ signals:
     void volumeChanged(int volume);
     void muteToggled();
     void speedMenuRequested();
+    void qualityMenuRequested();
     void subtitleMenuRequested();
     void audioMenuRequested();
     void screenshotClicked();
@@ -61,10 +64,10 @@ private:
     void scheduleHideVolumePopup();
     void hideVolumePopup();
 
+    QWidget* m_buttonRow = nullptr;
     QWidget* m_leftGroup = nullptr;
     QWidget* m_centerGroup = nullptr;
     QWidget* m_rightGroup = nullptr;
-    int m_sideWidth = -1;
 
     IconButton* m_previousButton = nullptr;
     IconButton* m_playButton = nullptr;
@@ -89,6 +92,7 @@ private:
     QLabel* m_currentTime = nullptr;
     QLabel* m_totalTime = nullptr;
     QPushButton* m_speedButton = nullptr;
+    QPushButton* m_qualityButton = nullptr;
 
     int m_volumeValue = 100;
     bool m_muted = false;

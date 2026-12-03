@@ -1,5 +1,6 @@
 #include "ui/FileDialog.h"
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
@@ -110,6 +111,47 @@ QIcon iconFor(const QString& kind, const QColor& color)
 {
     return QIcon(placePixmap(kind, color));
 }
+
+// 自绘关闭按钮：不依赖字体里的 ✕ 字形，也不会被全局按钮样式里的
+// padding（8px 18px）挤压到 30x30 的盒子外面导致“显示异常”。
+class CloseButton : public QAbstractButton {
+public:
+    explicit CloseButton(QWidget* parent = nullptr)
+        : QAbstractButton(parent)
+    {
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_Hover, true);
+        setFixedSize(32, 32);
+        setToolTip(QStringLiteral("关闭 (Esc)"));
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF box = QRectF(rect()).adjusted(1, 1, -1, -1);
+        const bool hot = underMouse() || isDown();
+        if (hot) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(isDown() ? QColor(255, 110, 130, 64)
+                                      : QColor(255, 110, 130, 32));
+            painter.drawRoundedRect(box, 9, 9);
+        }
+
+        QPen pen(hot ? QColor(0xFF, 0xB4, 0xC0) : QColor(0x9A, 0xA3, 0xB5), 1.7,
+                 Qt::SolidLine, Qt::RoundCap);
+        painter.setPen(pen);
+        const QPointF center = box.center();
+        constexpr qreal half = 5.5;
+        painter.drawLine(QPointF(center.x() - half, center.y() - half),
+                         QPointF(center.x() + half, center.y() + half));
+        painter.drawLine(QPointF(center.x() + half, center.y() - half),
+                         QPointF(center.x() - half, center.y() + half));
+    }
+};
 
 // 左侧位置栏与文件列表共用同一套行高与绘制规则，保证不重叠。
 class RowDelegate : public QStyledItemDelegate {
@@ -274,14 +316,8 @@ QWidget* FileDialog::createTitleBar()
     layout->addWidget(title);
     layout->addStretch(1);
 
-    auto* close = new QPushButton(QStringLiteral("✕"), bar);
-    close->setFixedSize(30, 30);
-    close->setCursor(Qt::PointingHandCursor);
-    close->setStyleSheet(
-        QStringLiteral("QPushButton{background:transparent;border:none;color:#9AA3B5;"
-                       "font-size:14px;border-radius:8px;}"
-                       "QPushButton:hover{background:#3A2430;color:#FF9AA8;}"));
-    connect(close, &QPushButton::clicked, this, &QDialog::reject);
+    auto* close = new CloseButton(bar);
+    connect(close, &QAbstractButton::clicked, this, &QDialog::reject);
     layout->addWidget(close);
 
     bar->installEventFilter(this);

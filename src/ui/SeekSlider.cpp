@@ -38,6 +38,19 @@ void SeekSlider::setValue(qint64 value)
     update();
 }
 
+void SeekSlider::setSeekable(bool seekable)
+{
+    if (m_seekable == seekable)
+        return;
+    m_seekable = seekable;
+    if (!seekable) {
+        m_dragging = false;
+        m_hovered = false;
+    }
+    setCursor(seekable ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    update();
+}
+
 QRectF SeekSlider::trackRect() const
 {
     const double side = 8.0;
@@ -71,7 +84,7 @@ void SeekSlider::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     const QRectF track = trackRect();
-    const bool active = m_maximum > m_minimum && isEnabled();
+    const bool active = m_seekable && m_maximum > m_minimum && isEnabled();
     const bool thick = m_hovered || m_dragging;
 
     painter.setPen(Qt::NoPen);
@@ -128,7 +141,7 @@ void SeekSlider::paintEvent(QPaintEvent* event)
 
 void SeekSlider::mousePressEvent(QMouseEvent* event)
 {
-    if (event->button() != Qt::LeftButton || m_maximum <= m_minimum)
+    if (event->button() != Qt::LeftButton || m_maximum <= m_minimum || !m_seekable)
         return;
     m_dragging = true;
     m_value = xToValue(static_cast<int>(event->position().x()));
@@ -139,6 +152,13 @@ void SeekSlider::mousePressEvent(QMouseEvent* event)
 
 void SeekSlider::mouseMoveEvent(QMouseEvent* event)
 {
+    if (!m_seekable) {
+        if (m_hovered) {
+            m_hovered = false;
+            update();
+        }
+        return;
+    }
     m_hoverX = static_cast<int>(event->position().x());
     m_hovered = true;
     if (m_dragging) {
@@ -150,7 +170,7 @@ void SeekSlider::mouseMoveEvent(QMouseEvent* event)
 
 void SeekSlider::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (event->button() != Qt::LeftButton || !m_dragging)
+    if (event->button() != Qt::LeftButton || !m_dragging || !m_seekable)
         return;
     m_dragging = false;
     m_value = xToValue(static_cast<int>(event->position().x()));

@@ -32,6 +32,9 @@ public:
     bool isOpen() const { return m_fmt != nullptr; }
     bool isRunning() const { return m_running.load(); }
     bool isEof() const { return m_eof.load(); }
+    // 网络直链 / 公开 HLS 在时长未知（直播）或容器声明不可 seek 时返回 false，
+    // 用于禁用进度条，避免无效 seek。
+    bool isSeekable() const;
 
     AVFormatContext* formatContext() const { return m_fmt; }
     AVStream* videoStream() const;

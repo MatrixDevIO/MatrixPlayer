@@ -52,6 +52,7 @@ SOURCES += \
     src/core/SubtitleOverlay.cpp \
     src/core/PlayerEngine.cpp \
     src/core/PlaylistManager.cpp \
+    src/core/StreamServer.cpp \
     src/ui/Theme.cpp \
     src/ui/BrandLogo.cpp \
     src/ui/I18n.cpp \
@@ -66,6 +67,7 @@ SOURCES += \
     src/ui/Toast.cpp \
     src/ui/EmptyState.cpp \
     src/ui/FileDialog.cpp \
+    src/ui/EpisodeDialog.cpp \
     src/ui/MainWindow.cpp \
     src/ui/WallpaperWindow.cpp \
     src/platform/WallpaperMode.cpp
@@ -84,6 +86,7 @@ HEADERS += \
     src/core/SubtitleOverlay.h \
     src/core/PlayerEngine.h \
     src/core/PlaylistManager.h \
+    src/core/StreamServer.h \
     src/ui/Theme.h \
     src/ui/BrandLogo.h \
     src/ui/I18n.h \
@@ -98,6 +101,7 @@ HEADERS += \
     src/ui/Toast.h \
     src/ui/EmptyState.h \
     src/ui/FileDialog.h \
+    src/ui/EpisodeDialog.h \
     src/ui/MainWindow.h \
     src/ui/WallpaperWindow.h \
     src/platform/WallpaperMode.h
@@ -130,6 +134,8 @@ win32 {
     QMAKE_POST_LINK += $$quote(cmd /c xcopy /Y /I "$$shell_path($$FFMPEG_BIN/swscale*.dll)" "$$shell_path($$DESTDIR)") $$escape_expand(\n\t)
     QMAKE_POST_LINK += $$quote(cmd /c xcopy /Y /I "$$shell_path($$FFMPEG_BIN/swresample*.dll)" "$$shell_path($$DESTDIR)") $$escape_expand(\n\t)
     QMAKE_POST_LINK += $$quote(cmd /c xcopy /Y /I "$$shell_path($$SDL2_ROOT/lib/x64/SDL2.dll)" "$$shell_path($$DESTDIR)") $$escape_expand(\n\t)
+    QMAKE_POST_LINK += $$quote(cmd /c xcopy /Y /I "$$shell_path($$PWD/tools/yt-dlp.exe)" "$$shell_path($$DESTDIR)") $$escape_expand(\n\t)
+    QMAKE_POST_LINK += $$quote(cmd /c xcopy /Y /I "$$shell_path($$FFMPEG_BIN/ffmpeg.exe)" "$$shell_path($$DESTDIR)") $$escape_expand(\n\t)
     QMAKE_POST_LINK += $$quote($$shell_path($$[QT_INSTALL_PREFIX]/bin/windeployqt.exe) --release --no-translations --no-system-d3d-compiler --no-opengl-sw $$shell_path($$DESTDIR/$${TARGET}.exe))
 }
 

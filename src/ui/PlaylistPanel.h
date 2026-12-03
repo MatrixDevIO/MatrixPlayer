@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QFrame>
+#include <QHash>
 #include <QStringList>
 
 class QListWidget;
@@ -16,7 +17,8 @@ class PlaylistPanel : public QFrame {
 public:
     explicit PlaylistPanel(QWidget* parent = nullptr);
 
-    void setFiles(const QStringList& files, int currentIndex, int playingIndex);
+    void setFiles(const QStringList& files, int currentIndex, int playingIndex,
+                  const QHash<QString, QString>& titles = QHash<QString, QString>());
     void setPlayingIndex(int index);
     void setCurrentIndex(int index);
     void setPlayMode(int mode);
@@ -27,6 +29,7 @@ signals:
     void fileActivated(int index);
     void addFilesRequested();
     void addFolderRequested();
+    void addUrlRequested();
     void sortRequested(bool ascending);
     void playModeChanged(int mode);
     void clearRequested();
@@ -37,6 +40,7 @@ signals:
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void rebuildCount();

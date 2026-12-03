@@ -49,7 +49,12 @@ bool PlayerEngine::open(const QString& path, qint64 startPositionMs)
     m_info.path = path;
     m_info.title = QFileInfo(path).fileName();
     m_durationMs = static_cast<qint64>(std::llround(m_demuxer.duration() * 1000.0));
+    // 流式容器读不到时长时用外部提示值补上，进度条至少知道总长度。
+    if (m_durationMs <= 0 && m_durationHintMs > 0)
+        m_durationMs = m_durationHintMs;
+    m_durationHintMs = 0;
     m_info.durationMs = m_durationMs;
+    m_seekable = m_demuxer.isSeekable();
 
     if (AVStream* video = m_demuxer.videoStream()) {
         m_info.hasVideo = true;
@@ -180,6 +185,7 @@ bool PlayerEngine::open(const QString& path, qint64 startPositionMs)
 
     emit mediaOpened(m_info);
     emit durationChanged(m_durationMs);
+    emit seekableChanged(m_seekable);
     emit stateChanged(m_state);
     emit positionChanged(m_positionMs);
     emit volumeChanged(m_volume);
@@ -212,6 +218,7 @@ void PlayerEngine::stop()
     m_info = MediaInfo{};
     m_durationMs = 0;
     m_positionMs = 0;
+    m_seekable = false;
     m_hasVideo = false;
     m_hasAudio = false;
     m_audioTrackStream = -1;
@@ -226,6 +233,7 @@ void PlayerEngine::stop()
         emit stateChanged(m_state);
         emit positionChanged(0);
         emit durationChanged(0);
+        emit seekableChanged(false);
         emit videoFrameReady(QImage(), m_lastAspect);
     }
 }
@@ -269,7 +277,7 @@ void PlayerEngine::togglePlayPause()
 
 void PlayerEngine::seek(qint64 positionMs)
 {
-    if (!m_demuxer.isOpen())
+    if (!m_demuxer.isOpen() || !m_seekable)
         return;
 
     qint64 target = std::max<qint64>(0, positionMs);

@@ -11,9 +11,11 @@
 #include <QAction>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
 #include <QPropertyAnimation>
@@ -30,6 +32,14 @@ namespace {
 
 constexpr int PathRole = Qt::UserRole + 1;
 constexpr int PlayingRole = Qt::UserRole + 2;
+constexpr int TitleRole = Qt::UserRole + 3;
+
+// 行内删除按钮的命中区域（与绘制保持一致）。
+QRectF deleteButtonRect(const QRectF& box)
+{
+    constexpr double size = 20.0;
+    return QRectF(box.right() - size - 7.0, box.center().y() - size / 2.0, size, size);
+}
 
 void styleMenu(QMenu& menu)
 {
@@ -89,17 +99,20 @@ public:
         }
 
         const QString path = index.data(PathRole).toString();
-        QString title;
+        QString title = index.data(TitleRole).toString().trimmed();
         QString folder;
         if (PlaylistManager::isNetworkUrl(path)) {
             const QUrl url(path);
-            title = QFileInfo(url.path()).fileName();
-            if (title.isEmpty())
-                title = url.host();
+            if (title.isEmpty()) {
+                title = QFileInfo(url.path()).fileName();
+                if (title.isEmpty())
+                    title = url.host();
+            }
             folder = url.host();
         } else {
             const QFileInfo info(path);
-            title = info.fileName();
+            if (title.isEmpty())
+                title = info.fileName();
             folder = info.dir().dirName();
         }
 
@@ -119,7 +132,8 @@ public:
         painter->setPen(playing ? QColor(255, 255, 255) : QColor(0xDA, 0xDE, 0xE9));
 
         const int textLeft = static_cast<int>(box.left()) + 42;
-        const int textRight = static_cast<int>(box.right()) - (playing ? 26 : 10);
+        const int textRight =
+            static_cast<int>(box.right()) - (hovered ? 32 : (playing ? 26 : 10));
         const int textWidth = std::max(20, textRight - textLeft);
         const QFontMetrics titleMetrics(titleFont);
         painter->drawText(QRect(textLeft, static_cast<int>(box.top()) + 10, textWidth, 18),
@@ -135,7 +149,23 @@ public:
                           Qt::AlignVCenter | Qt::AlignLeft,
                           subMetrics.elidedText(folder, Qt::ElideMiddle, textWidth));
 
-        if (playing) {
+        // 悬停时在右侧显示删除按钮；正在播放的指示条只在未悬停时显示，避免重叠。
+        if (hovered) {
+            const QRectF deleteRect = deleteButtonRect(box);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(255, 255, 255, 26));
+            painter->drawEllipse(deleteRect);
+
+            QPen pen(QColor(240, 243, 250, 210), 1.4);
+            pen.setCapStyle(Qt::RoundCap);
+            painter->setPen(pen);
+            const QPointF center = deleteRect.center();
+            constexpr double arm = 3.6;
+            painter->drawLine(QPointF(center.x() - arm, center.y() - arm),
+                              QPointF(center.x() + arm, center.y() + arm));
+            painter->drawLine(QPointF(center.x() - arm, center.y() + arm),
+                              QPointF(center.x() + arm, center.y() - arm));
+        } else if (playing) {
             const double baseX = box.right() - 17;
             const double centerY = box.center().y();
             painter->setPen(Qt::NoPen);
@@ -179,7 +209,7 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
     auto* addButton = new IconButton(IconButton::Icon::FilePlus, this);
     addButton->setIconSize(16);
     addButton->setFixedSize(26, 26);
-    addButton->setToolTip(QStringLiteral("添加文件 / 目录"));
+    addButton->setToolTip(QStringLiteral("添加文件 / 目录 / 视频地址"));
     auto* sortButton = new IconButton(IconButton::Icon::Sort, this);
     sortButton->setIconSize(16);
     sortButton->setFixedSize(26, 26);
@@ -217,6 +247,9 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setMouseTracking(true);
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_list->viewport()->setMouseTracking(true);
+    m_list->viewport()->installEventFilter(this);
+    m_list->installEventFilter(this);
     m_stack->addWidget(m_list);
 
     auto* empty = new QWidget(m_stack);
@@ -257,11 +290,14 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
         styleMenu(menu);
         QAction* addFiles = menu.addAction(QStringLiteral("添加文件…"));
         QAction* addFolder = menu.addAction(QStringLiteral("添加目录…"));
+        QAction* addUrl = menu.addAction(QStringLiteral("添加视频地址…"));
         QAction* chosen = menu.exec(addButton->mapToGlobal(QPoint(0, addButton->height() + 4)));
         if (chosen == addFiles)
             emit addFilesRequested();
         else if (chosen == addFolder)
             emit addFolderRequested();
+        else if (chosen == addUrl)
+            emit addUrlRequested();
     });
     connect(sortButton, &QAbstractButton::clicked, this, [this, sortButton] {
         QMenu menu(this);
@@ -306,7 +342,8 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
     m_stack->setCurrentIndex(1);
 }
 
-void PlaylistPanel::setFiles(const QStringList& files, int currentIndex, int playingIndex)
+void PlaylistPanel::setFiles(const QStringList& files, int currentIndex, int playingIndex,
+                             const QHash<QString, QString>& titles)
 {
     m_playingIndex = playingIndex;
     m_list->blockSignals(true);
@@ -315,7 +352,12 @@ void PlaylistPanel::setFiles(const QStringList& files, int currentIndex, int pla
         auto* item = new QListWidgetItem(m_list);
         item->setData(PathRole, file);
         item->setData(PlayingRole, false);
-        item->setToolTip(file);
+        const QString title = titles.value(file).trimmed();
+        if (!title.isEmpty())
+            item->setData(TitleRole, title);
+        item->setToolTip(title.isEmpty()
+                             ? file
+                             : title + QLatin1Char('\n') + file);
     }
     if (playingIndex >= 0 && playingIndex < m_list->count())
         m_list->item(playingIndex)->setData(PlayingRole, true);
@@ -408,6 +450,42 @@ void PlaylistPanel::setExpandHandleVisible(bool visible)
 void PlaylistPanel::resizeEvent(QResizeEvent* event)
 {
     QFrame::resizeEvent(event);
+}
+
+bool PlaylistPanel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_list->viewport()) {
+        if (event->type() == QEvent::MouseMove) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            const QListWidgetItem* item = m_list->itemAt(mouse->pos());
+            const bool overDelete =
+                item && deleteButtonRect(m_list->visualItemRect(item)).contains(mouse->pos());
+            m_list->viewport()->setCursor(overDelete ? Qt::PointingHandCursor
+                                                     : Qt::ArrowCursor);
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->button() == Qt::LeftButton) {
+                const QListWidgetItem* item = m_list->itemAt(mouse->pos());
+                if (item && deleteButtonRect(m_list->visualItemRect(item))
+                                    .contains(mouse->pos())) {
+                    emit removeRequested(m_list->row(item));
+                    return true;
+                }
+            }
+        } else if (event->type() == QEvent::Leave) {
+            m_list->viewport()->setCursor(Qt::ArrowCursor);
+        }
+    } else if (watched == m_list && event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Delete) {
+            const int row = m_list->currentRow();
+            if (row >= 0) {
+                emit removeRequested(row);
+                return true;
+            }
+        }
+    }
+    return QFrame::eventFilter(watched, event);
 }
 
 void PlaylistPanel::rebuildCount()

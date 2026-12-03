@@ -8,12 +8,14 @@
 
 #include <QEvent>
 #include <QFont>
+#include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
-#include <QGridLayout>
+#include <QLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLinearGradient>
+#include <QList>
 #include <QPainter>
 #include <QPropertyAnimation>
 #include <QPushButton>
@@ -59,7 +61,7 @@ ControlBar::ControlBar(QWidget* parent)
     setGraphicsEffect(shadow);
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(20, 10, 20, 10);
+    root->setContentsMargins(20, 8, 20, 8);
     root->setSpacing(2);
 
     auto* seekRow = new QHBoxLayout;
@@ -75,19 +77,20 @@ ControlBar::ControlBar(QWidget* parent)
     seekRow->addWidget(m_totalTime);
     root->addLayout(seekRow);
 
-    // 三栏网格：左右两栏等宽拉伸，中间播放控制始终位于窗口水平中心。
-    auto* buttonRow = new QGridLayout;
-    buttonRow->setContentsMargins(2, 0, 2, 0);
-    buttonRow->setHorizontalSpacing(0);
-    buttonRow->setVerticalSpacing(0);
+    // 按钮行不使用布局管理器：三组按钮由 reflow() 手工摆放，
+    // 中间播放组永远落在控制栏的水平中心，左右两组贴边，
+    // 窗口变窄时也不会因为某一侧过宽把另一侧挤出边界。
+    m_buttonRow = new QWidget(this);
+    m_buttonRow->setFixedHeight(44);
+    auto* buttonRow = m_buttonRow;
 
-    m_leftGroup = new QWidget(this);
+    m_leftGroup = new QWidget(buttonRow);
     auto* leftGroup = m_leftGroup;
     auto* leftLayout = new QHBoxLayout(leftGroup);
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(4);
 
-    m_centerGroup = new QWidget(this);
+    m_centerGroup = new QWidget(buttonRow);
     auto* centerGroup = m_centerGroup;
     auto* centerLayout = new QHBoxLayout(centerGroup);
     centerLayout->setContentsMargins(0, 0, 0, 0);
@@ -115,7 +118,7 @@ ControlBar::ControlBar(QWidget* parent)
     centerLayout->addWidget(m_nextButton);
     centerLayout->addWidget(m_stopButton);
 
-    m_rightGroup = new QWidget(this);
+    m_rightGroup = new QWidget(buttonRow);
     auto* rightGroup = m_rightGroup;
     auto* rightLayout = new QHBoxLayout(rightGroup);
     rightLayout->setContentsMargins(0, 0, 0, 0);
@@ -124,7 +127,8 @@ ControlBar::ControlBar(QWidget* parent)
     m_volumeButton = new IconButton(IconButton::Icon::VolumeHigh, this);
     m_volumeButton->setIconSize(18);
     m_volumeButton->setToolTip(QStringLiteral("静音 (M) · 音量 100%"));
-    rightLayout->addWidget(m_volumeButton);
+    // 音量放在最左侧，左右两组宽度接近，播放控制组居中后视觉更平衡。
+    leftLayout->addWidget(m_volumeButton);
 
     // 悬停浮出的音量面板：默认只显示喇叭按钮，滑条在弹出层中显示。
     auto* volumePopup = new QFrame(this, Qt::Tool | Qt::FramelessWindowHint
@@ -177,10 +181,29 @@ ControlBar::ControlBar(QWidget* parent)
     m_speedButton->setFixedSize(54, 30);
     m_speedButton->setStyleSheet(QStringLiteral(
         "QPushButton { background: transparent; border: none; color: rgba(221,225,236,190);"
-        " font-size: 12px; font-weight: 600; }"
-        "QPushButton:hover { color: rgba(255,255,255,245); }"
+        " font-size: 12px; font-weight: 600; padding: 0; border-radius: 8px; }"
+        "QPushButton:hover { background: rgba(255,255,255,16); color: rgba(255,255,255,245); }"
         "QPushButton:pressed { color: white; }"));
     m_speedButton->setToolTip(QStringLiteral("播放速度 ([ / ])"));
+
+    m_qualityButton = new QPushButton(QStringLiteral("自动"), this);
+    m_qualityButton->setCursor(Qt::PointingHandCursor);
+    m_qualityButton->setFocusPolicy(Qt::NoFocus);
+    m_qualityButton->setFixedHeight(30);
+    // 宽度跟着文字走（见 setQuality），既不会截断“1080p / 最高画质”，
+    // 也不会因为布局拉伸而出现一大块空白。
+    m_qualityButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_qualityButton->setFixedWidth(46);
+    m_qualityButton->setStyleSheet(QStringLiteral(
+        "QPushButton { background: transparent; border: none; color: rgba(221,225,236,190);"
+        " font-size: 12px; font-weight: 600; padding: 0; border-radius: 8px; }"
+        "QPushButton:hover { background: rgba(255,255,255,16); color: rgba(255,255,255,245); }"
+        "QPushButton:pressed { color: white; }"
+        "QPushButton:disabled { background: transparent; color: rgba(221,225,236,60); }"));
+    m_qualityButton->setToolTip(QStringLiteral("清晰度（站点视频）"));
+    m_qualityButton->setEnabled(false);
+
+    rightLayout->addWidget(m_qualityButton);
     rightLayout->addWidget(m_speedButton);
 
     m_subtitleButton = new IconButton(IconButton::Icon::Subtitle, this);
@@ -220,13 +243,7 @@ ControlBar::ControlBar(QWidget* parent)
     rightLayout->addWidget(m_playlistButton);
     rightLayout->addWidget(m_fullscreenButton);
 
-    buttonRow->addWidget(leftGroup, 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
-    buttonRow->addWidget(centerGroup, 0, 1, Qt::AlignCenter);
-    buttonRow->addWidget(rightGroup, 0, 2, Qt::AlignRight | Qt::AlignVCenter);
-    buttonRow->setColumnStretch(0, 1);
-    buttonRow->setColumnStretch(1, 0);
-    buttonRow->setColumnStretch(2, 1);
-    root->addLayout(buttonRow);
+    root->addWidget(buttonRow, 0);
 
     connect(m_playButton, &QAbstractButton::clicked, this, &ControlBar::playPauseClicked);
     connect(m_previousButton, &QAbstractButton::clicked, this, &ControlBar::previousClicked);
@@ -241,6 +258,8 @@ ControlBar::ControlBar(QWidget* parent)
     connect(m_seekSlider, &SeekSlider::seekRequested, this, &ControlBar::seekRequested);
     connect(m_seekSlider, &SeekSlider::scrubbing, this, &ControlBar::scrubbing);
     connect(m_speedButton, &QPushButton::clicked, this, &ControlBar::speedMenuRequested);
+    connect(m_qualityButton, &QPushButton::clicked, this,
+            &ControlBar::qualityMenuRequested);
     connect(m_subtitleButton, &QAbstractButton::clicked, this,
             &ControlBar::subtitleMenuRequested);
     connect(m_audioButton, &QAbstractButton::clicked, this, &ControlBar::audioMenuRequested);
@@ -256,6 +275,17 @@ ControlBar::ControlBar(QWidget* parent)
             &ControlBar::fullscreenToggled);
 
     setLoopMode(1);
+
+    // 按钮在 44px 高的按钮行里垂直居中，不会被拉成竖长条。
+    for (QWidget* group : {m_leftGroup, m_centerGroup, m_rightGroup}) {
+        QLayout* layout = group ? group->layout() : nullptr;
+        if (!layout)
+            continue;
+        for (int i = 0; i < layout->count(); ++i)
+            layout->itemAt(i)->setAlignment(Qt::AlignVCenter);
+    }
+
+    reflow();
 }
 
 void ControlBar::paintEvent(QPaintEvent* event)
@@ -273,28 +303,82 @@ void ControlBar::resizeEvent(QResizeEvent* event)
 
 void ControlBar::reflow()
 {
-    const int w = width();
-    m_screenshotButton->setVisible(w >= 860);
-    m_wallpaperButton->setVisible(m_wallpaperSupported && w >= 810);
-    m_settingsButton->setVisible(w >= 780);
-    m_stopButton->setVisible(w >= 730);
-    m_loopButton->setVisible(w >= 680);
-    m_audioButton->setVisible(w >= 590);
+    if (!m_buttonRow)
+        return;
 
-    // 两侧工具栏保持等宽，中间播放控制组才会严格落在窗口水平中心。
-    if (m_leftGroup && m_rightGroup) {
-        if (m_leftGroup->layout())
-            m_leftGroup->layout()->activate();
-        if (m_rightGroup->layout())
-            m_rightGroup->layout()->activate();
-        const int sideWidth =
-            std::max(m_leftGroup->sizeHint().width(), m_rightGroup->sizeHint().width());
-        if (sideWidth != m_sideWidth) {
-            m_sideWidth = sideWidth;
-            m_leftGroup->setFixedWidth(sideWidth);
-            m_rightGroup->setFixedWidth(sideWidth);
-        }
+    // 窗口变窄（尤其是展开播放列表后控制栏只剩半个窗口）时，
+    // 按“越不常用越先隐藏”的顺序收起右侧按钮，保证剩下的按钮完整可见，
+    // 而不是被三组总宽度挤出边界。
+    // 顺序即优先级：先收起“画面调节”，最后才动清晰度 / 倍速。
+    const QList<QWidget*> hideOrder = {
+        m_settingsButton, m_screenshotButton, m_wallpaperButton, m_loopButton,
+        m_stopButton,     m_audioButton,      m_subtitleButton, m_qualityButton,
+        m_speedButton,
+    };
+
+    m_wallpaperButton->setVisible(m_wallpaperSupported);
+    for (QWidget* widget : hideOrder) {
+        if (widget != m_wallpaperButton)
+            widget->show();
     }
+
+    auto activate = [this] {
+        if (m_leftGroup && m_leftGroup->layout())
+            m_leftGroup->layout()->activate();
+        if (m_centerGroup && m_centerGroup->layout())
+            m_centerGroup->layout()->activate();
+        if (m_rightGroup && m_rightGroup->layout())
+            m_rightGroup->layout()->activate();
+    };
+
+    // 控制栏宽度直接用 width() 换算：buttonRow 的布局可能在 resizeEvent
+    // 之后才更新宽度，读它拿到的是旧值。
+    const int rowWidth = std::max(0, width() - 40);
+    int leftWidth = 0;
+    int centerWidth = 0;
+    int rightWidth = 0;
+    int centerX = 0;
+    // 只差几十像素时允许播放组轻微偏移（肉眼几乎看不出），
+    // 优先保住全部按钮；差得太多才按优先级收起次要按钮。
+    constexpr int kMaxCenterShift = 36;
+    constexpr int kGroupGap = 8;
+
+    auto layoutFits = [&] {
+        activate();
+        leftWidth = m_leftGroup->layout()->sizeHint().width();
+        centerWidth = m_centerGroup->layout()->sizeHint().width();
+        rightWidth = m_rightGroup->layout()->sizeHint().width();
+        const int ideal = (rowWidth - centerWidth) / 2;
+        const int lower = 2 + leftWidth + kGroupGap;
+        const int upper = rowWidth - 2 - rightWidth - centerWidth - kGroupGap;
+        if (lower > upper)
+            return false;
+        centerX = std::min(std::max(ideal, lower), upper);
+        return qAbs(centerX - ideal) <= kMaxCenterShift;
+    };
+
+    for (int guard = 0; guard <= hideOrder.size(); ++guard) {
+        if (layoutFits())
+            break;
+        bool hidden = false;
+        for (QWidget* widget : hideOrder) {
+            // 用 isHidden() 而不是 isVisible()：父窗口尚未显示时
+            // isVisible() 会一律为 false，导致永远不收起按钮。
+            if (!widget->isHidden()) {
+                widget->hide();
+                hidden = true;
+                break;
+            }
+        }
+        if (!hidden)
+            break;
+    }
+
+    // 手工摆放三组：中间播放组尽量居中，左右两组贴边。
+    const int rowHeight = m_buttonRow->height();
+    m_leftGroup->setGeometry(2, 0, leftWidth, rowHeight);
+    m_centerGroup->setGeometry(centerX, 0, centerWidth, rowHeight);
+    m_rightGroup->setGeometry(rowWidth - 2 - rightWidth, 0, rightWidth, rowHeight);
 }
 
 void ControlBar::setPlaying(bool playing)
@@ -317,6 +401,11 @@ void ControlBar::setTime(qint64 positionMs, qint64 durationMs)
 void ControlBar::setScrubTime(qint64 positionMs)
 {
     m_currentTime->setText(FFmpegUtils::formatTime(positionMs));
+}
+
+void ControlBar::setSeekable(bool seekable)
+{
+    m_seekSlider->setSeekable(seekable);
 }
 
 void ControlBar::setVolume(int volume, bool muted)
@@ -350,6 +439,23 @@ void ControlBar::setSpeed(double speed)
     else
         text = QStringLiteral("%1x").arg(QString::number(speed, 'g', 3));
     m_speedButton->setText(text);
+}
+
+void ControlBar::setQuality(const QString& label, bool enabled)
+{
+    if (!m_qualityButton)
+        return;
+    m_qualityButton->setText(label);
+    // 用和样式表一致的 12px 半粗字体量文字宽度，再加上左右内边距。
+    // 直接取控件默认字体（9pt）会因 DPI 缩放算出偏差，导致文字被裁。
+    QFont font = m_qualityButton->font();
+    font.setPixelSize(12);
+    font.setWeight(QFont::DemiBold);
+    const QFontMetrics metrics(font);
+    const int width = qBound(44, metrics.horizontalAdvance(label) + 20, 84);
+    m_qualityButton->setFixedWidth(width);
+    m_qualityButton->setEnabled(enabled);
+    reflow();
 }
 
 void ControlBar::setPlaylistVisible(bool visible)
@@ -392,7 +498,7 @@ void ControlBar::setSubtitleState(bool hasTracks, bool active)
 void ControlBar::setWallpaperSupported(bool supported)
 {
     m_wallpaperSupported = supported;
-    m_wallpaperButton->setVisible(supported && width() >= 810);
+    reflow();
 }
 
 void ControlBar::setWallpaperMode(bool active)

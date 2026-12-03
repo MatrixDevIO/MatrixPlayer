@@ -2,9 +2,12 @@
 
 #include "core/PlayerEngine.h"
 #include "core/PlaylistManager.h"
+#include "core/UrlResolver.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QMainWindow>
+#include <QString>
 
 class ControlBar;
 class EmptyState;
@@ -18,12 +21,14 @@ class VideoRender;
 class WallpaperWindow;
 class QTimer;
 class QMenu;
+class QImage;
 class QGraphicsOpacityEffect;
 class QPropertyAnimation;
 class QSystemTrayIcon;
 class QAction;
 class QShowEvent;
 class QVBoxLayout;
+class UrlResolver;
 
 class QVariantAnimation;
 
@@ -64,9 +69,26 @@ private:
     void updateWindowRounding();
     void openFolderDialog();
     void pasteClipboardUrl();
+    void openUrlDialog(bool addOnly = false);
+    void handleUrl(const QString& text);
+    void addUrl(const QString& text);
+
+    // 站点链接：先探测分集，有多集时弹出分集列表。
+    enum class SiteIntent { Play, Add };
+    void requestSiteEpisodes(const QString& pageUrl, SiteIntent intent);
+    void handleSiteEpisodes(const QString& pageUrl, const QString& playlistTitle,
+                            const QList<UrlResolver::Episode>& episodes);
+    void resolveAndPlaySite(const QString& pageUrl, const QString& title);
+    void addSiteUrlToPlaylist(const QString& pageUrl, const QString& title);
+    void addSiteEpisodesToPlaylist(const QList<UrlResolver::Episode>& episodes);
+    void playSiteEpisode(const UrlResolver::Episode& episode);
+    void onClipboardChanged();
+    void showUrlPreview(const QString& title, const QString& notice, const QImage& cover,
+                        const QString& pageUrl);
     void showShortcutHelp();
     void addFilesAndPlay(const QStringList& files, const QString& preferred = QString());
     void playIndex(int index);
+    void playResolved(int index, const QString& path);
     void playNext();
     void playPrevious();
     void stopPlayback();
@@ -83,6 +105,12 @@ private:
     void toggleMaximized();
 
     void showSpeedMenu(const QPoint& globalPos);
+    void showQualityMenu(const QPoint& globalPos);
+    void applyQuality(int quality);
+    void populateQualityMenu(QMenu* menu);
+    QString qualityLabel(int quality) const;
+    bool currentSiteSupportsQuality() const;
+    void storeSiteTitle(const QString& url, const QString& title);
     void showAudioMenu(const QPoint& globalPos);
     void showSubtitleMenu(const QPoint& globalPos);
     void populateAudioMenu(QMenu* menu);
@@ -94,6 +122,8 @@ private:
     void takeScreenshot();
     void handlePlaybackFinished();
     void handleMediaOpened(const MediaInfo& info);
+    // 边下边播的缓冲完成后再拖动：切到已下载的本地文件，从目标位置继续。
+    void switchToStreamCache(qint64 positionMs);
     void handleVideoFrame(const QImage& image, double aspect);
     void toggleWallpaperMode();
     void createWallpaperTray();
@@ -125,6 +155,28 @@ private:
     ControlBar* m_controlBar = nullptr;
     SettingsPanel* m_settingsPanel = nullptr;
     Toast* m_toast = nullptr;
+    UrlResolver* m_urlResolver = nullptr;
+    QString m_lastClipboardUrl;
+    QString m_pendingClipboardUrl;
+    QString m_pendingMediaTitle;
+    // 当前正在播放的显示标题（切到本地缓存重开时用来还原）。
+    QString m_currentMediaTitle;
+    // 边下边播的容器没有总时长，解析阶段拿到的时长在 open 前交给引擎。
+    qint64 m_pendingDurationMs = 0;
+    // 当前播放的是不是“边下边播”的本地管道（缓冲完成后可换成本地文件拖动）。
+    bool m_streamingPlayback = false;
+    QString m_streamCachePath;
+    int m_pendingPlayIndex = -1;
+    SiteIntent m_siteIntent = SiteIntent::Play;
+    QString m_pendingSiteRequestUrl;
+    // 站点视频标题缓存：key 为规范化后的页面链接（YouTube / B 站），持久化到 QSettings。
+    QHash<QString, QString> m_urlTitles;
+    QString m_pendingTitleToastUrl;
+    // 清晰度：0 = 自动（480p 以内），>0 = 指定高度，-1 = 最高画质。
+    int m_videoQuality = 0;
+    qint64 m_qualitySeekMs = -1;
+    bool m_qualityAutoplay = true;
+    bool m_switchingQuality = false;
     WallpaperWindow* m_wallpaperWindow = nullptr;
     QSystemTrayIcon* m_trayIcon = nullptr;
     QMenu* m_trayMenu = nullptr;

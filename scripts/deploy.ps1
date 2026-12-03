@@ -65,6 +65,21 @@ if (-not (Test-Path $sdl2Dll)) {
 Copy-Item $sdl2Dll $DistDir -Force
 Write-Host "已复制 SDL2.dll"
 
+# yt-dlp：把 YouTube 公开视频解析为可播放直链。
+$ytDlp = Join-Path (Join-Path $PSScriptRoot '..\tools') 'yt-dlp.exe'
+if (-not (Test-Path $ytDlp)) {
+    throw "找不到 tools\yt-dlp.exe，请检查 yt-dlp 是否随项目提供。"
+}
+Copy-Item $ytDlp $DistDir -Force
+Write-Host "已复制 yt-dlp.exe"
+
+# yt-dlp 合并分离的音视频流时依赖 ffmpeg.exe。
+$ffmpegExe = Join-Path $FfmpegBin 'ffmpeg.exe'
+if (Test-Path $ffmpegExe) {
+    Copy-Item $ffmpegExe $DistDir -Force
+    Write-Host "已复制 ffmpeg.exe"
+}
+
 # 让 windeployqt 能找到 VCINSTALLDIR，从而附带 MSVC 运行库。
 if (-not $env:VCINSTALLDIR) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'

@@ -10,6 +10,7 @@ public:
 
     void setRange(qint64 minimum, qint64 maximum);
     void setValue(qint64 value);
+    void setSeekable(bool seekable);
     qint64 value() const { return m_value; }
     qint64 maximum() const { return m_maximum; }
 
@@ -36,5 +37,6 @@ private:
     qint64 m_value = 0;
     bool m_dragging = false;
     bool m_hovered = false;
+    bool m_seekable = true;
     int m_hoverX = 0;
 };

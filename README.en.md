@@ -16,6 +16,7 @@ A cross-platform local video player built with **Qt 6 QWidget + FFmpeg + SDL2 + 
 - [Subtitles](#subtitles)
 - [Overlay control bar and playlist](#overlay-control-bar-and-playlist)
 - [Custom open-file dialog](#custom-open-file-dialog)
+- [Network links and paste-to-play](#network-links-and-paste-to-play)
 - [Window dragging, resizing and maximize](#window-dragging-resizing-and-maximize)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Live wallpaper mode](#live-wallpaper-mode)
@@ -35,8 +36,10 @@ A cross-platform local video player built with **Qt 6 QWidget + FFmpeg + SDL2 + 
 - Play / pause / stop, seek by dragging the progress bar, volume, mute, fullscreen, window resize
 - 0.25× – 4× speed; audio is resampled through `SDL_AudioStream` to stay in sync
 - Open a single file, drag & drop, scan a folder into a playlist (optional recursion), previous / next
-- Playlist panel (“视频列表 · count”): add file / add folder, sorting, five play modes (sequential / list loop / single loop / single play / random), clear; a vertical collapse handle on the left edge with persisted state
+- Playlist panel (“视频列表 · count”): add file / add folder / add video URL, sorting, five play modes (sequential / list loop / single loop / single play / random), remove a single video, clear; a vertical collapse handle on the left edge with persisted state
+- Quality switching for site videos (YouTube / Bilibili / iQIYI / Tencent Video / Youku): 自动 / 360p / 480p / 720p / 1080p / best from the control bar or the context menu, resuming at the previous position
 - Fully custom dark “Open Video” dialog: places sidebar, breadcrumb, file list, type filter, multi-select, folder mode
+- Paste-to-play: clipboard monitoring and a unified URL input recognize public direct links / HLS and video pages from YouTube, Bilibili, iQIYI, Tencent Video and Youku; site links are resolved by the bundled yt-dlp (progressive streams play directly, otherwise audio/video are downloaded and merged first) and played in the built-in player; series / multi-part videos open an episode list first, where one episode can be played or the whole season added to the playlist; share pages only show their title and cover, with no login / membership / DRM bypass
 - Playback position persisted with QSettings and resumed when the same file is reopened
 - SRT / ASS subtitles with font size, color, vertical offset and toggle
 - MKV multi-audio-track detection and switching
@@ -81,6 +84,7 @@ src/
 │   ├── SubtitleService      SRT / ASS parsing and timeline
 │   ├── SubtitleOverlay      QPainter subtitle overlay
 │   ├── PlaylistManager      playlist, folder scanning, loop modes
+│   ├── UrlResolver          URL classification, site resolving and episode probing, public page title / cover fetching
 │   └── FFmpegUtils          FFmpeg init, time formatting, error text
 ├── ui/
 │   ├── MainWindow           frameless window, layout, shortcuts, context menu, wallpaper mode
@@ -172,7 +176,9 @@ Core principle: **when audio is present, the audio playback position is the mast
 - **Play/pause button**: no background, a white play/pause glyph at 24 px; hovering shows only a subtle 6% white circular highlight.
 - **Playlist panel**:
   - Title shows “视频列表 · count”, updated live on add / clear.
-  - Header buttons: add (menu with add file / add folder), sort (name ascending / descending, natural order), play mode (sequential / list loop / single loop / single play / random, current mode checked in the menu), clear.
+  - Header buttons: add (menu with add file / add folder / add video URL; URLs are added without starting playback and site links are resolved when played; series links open an episode list first), sort (name ascending / descending, natural order), play mode (sequential / list loop / single loop / single play / random, current mode checked in the menu), clear.
+  - Remove a single video: a delete button appears on the right of the hovered row; you can also select a row and press `Delete`, or use “从列表移除” in the context menu.
+  - A newly added site URL first shows a placeholder (or the episode title), then switches to the real video title once resolved; titles are persisted under `playlist/titles` in QSettings.
   - A 30×96 collapse handle is vertically centred on the left edge; when expanded the arrow points outward, is semi-transparent by default and brightens on hover; when collapsed the arrow points inward and the handle stays hidden until the mouse enters the window.
   - Collapsed state is persisted in QSettings (`ui/playlistCollapsed`); collapsing/expanding animates the width over 200 ms and the video area reclaims the space.
   - Rows paint an opaque background and exclusive normal / hover / playing states, so there is no text ghosting or scroll residue.
@@ -187,6 +193,23 @@ Core principle: **when audio is present, the audio playback position is the mast
 - File list: custom delegate with a fixed 44 px row height (integer DPI conversion, `sizeHint` matching `gridSize`), 14 px title and 12 px secondary text; uniform line icons for folders and videos; light hover highlight, purple outlined selection; thin scrollbar.
 - Type filter, multi-select, double-click to enter a folder, Enter to confirm, `Ctrl+A` to select all; empty folders show “此文件夹没有可用的视频文件”.
 - “选择文件夹” switches to folder mode; confirming scans all videos in that folder into the playlist (optionally recursive) and sorts them naturally by file name.
+
+## Network links and paste-to-play
+
+- **Clipboard monitoring**: `QClipboard::dataChanged` is observed. Public http/https URLs ending in a video extension (mp4 / flv / ts / m3u8 / m3u, etc.) and video pages from YouTube, Bilibili, iQIYI, Tencent Video and Youku trigger an in-window clickable toast: “检测到视频链接，是否播放？” (or the YouTube variant). Clicking it adds the URL to the playlist and starts playback; the same link is not prompted twice in a row.
+- **YouTube playback**: `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…` and `/embed/…` are supported. The bundled `tools/yt-dlp.exe` (2026.11.23) resolves public videos: a progressive (video+audio) stream is handed straight to the existing FFmpeg player; when only separate DASH streams exist, the bundled `ffmpeg.exe` downloads and merges them into a local cache (cleaned up after 7 days) before playback. Downloads are capped at 480p by default with a progress percentage in the toast, so 4K videos no longer require a multi-gigabyte download. The yt-dlp extraction and merge cache automatically pick a disk with enough free space (so a full system drive no longer causes PYI extraction errors); set `MATRIXPLAYER_CACHE_DIR` to override it. The title bar and playlist show the original video title. No cookies are sent and playlists are not expanded. Login / membership / private / bot-check failures only offer “watch on the original platform” — no bypassing.
+- **Chinese video platforms**: `iqiyi.com` / `iq.com`, `v.qq.com` and `youku.com` video pages are recognized. What can actually be played depends on the bundled yt-dlp (2026.11.23):
+  - **Tencent Video**: single-episode pages (`/x/page/<vid>.html`, `/x/cover/<cid>/<vid>.html`) resolve to a muxed HLS stream that the player opens directly (instant start, seekable). Album pages that only carry a `cid` (`/x/cover/<cid>.html`) first fetch the mobile play page to obtain an episode `vid` and then play it. Member-only / paid episodes cannot be resolved and only show “watch on the original platform”.
+  - **iQIYI**: the official play page is now rendered purely by JavaScript and no longer contains playback data, so yt-dlp cannot extract anything (upstream issue #10580). The player says so explicitly and does not attempt any bypass.
+  - **Youku**: anonymous requests are answered with “client not authorized” (error -6004) and require account authentication; the player only shows a notice.
+  - To watch member content with **your own account**, export a `cookies.txt` (Netscape format) from your browser and put it next to `MatrixPlayer.exe`; the player then passes `--cookies` to yt-dlp. Without that file everything stays anonymous. Cookies never leave the machine.
+  - Bilibili multi-part videos still list every episode first. Login-only, paid or DRM-protected content only offers “watch on the original platform” — nothing is bypassed.
+- **Quality switching**: while playing a YouTube video, the “自动 / 360p / 480p / 720p / 1080p / 最高” button in the control bar and the “清晰度” submenu in the video context menu select the target quality. Choosing a higher quality re-resolves and re-downloads the video (replacing the old cache), then resumes at the previous position. Local files and plain direct links show “仅站点视频支持切换清晰度”.
+- **Ctrl+V / Ctrl+U**: `Ctrl+V` plays a playable link from the clipboard directly. `Ctrl+U` (or “打开网络链接…” in the context menu) opens the unified URL input, which classifies the text as a direct link, HLS, site video page or share page; site links are probed for episodes first. A missing scheme is completed as `https://`.
+- **Direct links and HLS**: URLs with video extensions and `.m3u8 / .m3u` are handed to the existing FFmpeg demuxing and network playback path, so play/pause, speed and volume behave exactly like local files. For http(s) the demuxer sets `reconnect`, `reconnect_streamed`, `reconnect_delay_max` and `rw_timeout`, leaving buffering and reconnect handling to FFmpeg’s protocol stack.
+- **Seek disabling**: `Demuxer::isSeekable()` returns false when the duration is unknown (e.g. live HLS) or the container reports `AVFMTCTX_UNSEEKABLE`; `PlayerEngine` emits `seekableChanged`, and the control bar plus seek shortcuts are disabled so a drag cannot stall the picture. Seekable network media behaves like local files.
+- **Share pages**: links without a media extension are treated as web pages. `QNetworkAccessManager` performs one plain GET (no JavaScript execution, no login cookies), parses public meta such as `<title>`, `og:title` and `og:image`, and shows a preview card with cover, title and an “在浏览器打开” button. If the response itself is `video/*`, `audio/*`, `mpegurl`, or the body is an `#EXTM3U` playlist, it is treated as a public direct link and played.
+- **Boundaries**: playback URLs inside web pages are never parsed; login state is never attached; paywalls, membership checks, DRM and encryption are never bypassed. On 401/403, or when the page carries membership / payment / login / DRM markers, the app states “该内容需在原平台观看” and only offers “在浏览器打开”.
 
 ## Window dragging, resizing and maximize
 
@@ -210,7 +233,8 @@ QQ Player key bindings; key auto-repeat is ignored inside the video window and I
 | Esc | Exit fullscreen / close overlays |
 | Ctrl+O | Open file |
 | Ctrl+F | Open folder |
-| Ctrl+V | Paste a network URL |
+| Ctrl+U | Open a network link |
+| Ctrl+V | Paste a link and play |
 | Ctrl+L | Show / hide playlist |
 | Ctrl+0 | Reset speed to 1.0× |
 | [ / ] | Slower / faster |
@@ -370,11 +394,12 @@ The following are not available and are not claimed as supported:
 
 - Recording playback to a file or exporting GIFs;
 - BitTorrent / magnet streaming;
-- Network playback only covers direct URLs opened through FFmpeg (`Ctrl+V`); no P2P or full streaming protocol stack.
+- Parsing or playing content that requires login, membership, payment or DRM (the app only points users to the original platform), and any form of bypass.
+- On-the-fly playback of high-bitrate YouTube DASH formats with separate audio/video streams (they are fully downloaded and merged to a local cache first, so playback waits for that step). `tools/yt-dlp.exe` needs updating when YouTube changes its internal APIs.
 
 ## License
 
-This project is released under the **GNU General Public License v3.0**; the full text is in [LICENSE](LICENSE).
+This project is released under the **GNU General Public License v3.0**; the full text is in [LICENSE](LICENSE). The bundled `tools/yt-dlp.exe` comes from the official [yt-dlp](https://github.com/yt-dlp/yt-dlp) release (Unlicense / public domain); its checksum is provided in `tools/SHA2-256SUMS`.
 
 ```
 MatrixPlayer is free software: you can redistribute it and/or modify

@@ -24,10 +24,39 @@ bool Demuxer::open(const QString& path, std::string* error)
 
     AVFormatContext* fmt = nullptr;
     const QByteArray utf8Path = path.toUtf8();
-    int ret = avformat_open_input(&fmt, utf8Path.constData(), nullptr, nullptr);
+
+    // 网络地址：开启 HTTP 重连与超时，交给 FFmpeg 协议栈处理缓冲与断线恢复。
+    AVDictionary* options = nullptr;
+    const QString lowerPath = path.toLower();
+    const bool network = lowerPath.startsWith(QStringLiteral("http://")) ||
+                         lowerPath.startsWith(QStringLiteral("https://"));
+    // 边下边播的本地管道：不能重连（会从流开头重发，导致数据错位），
+    // 也不能把读超时设得太短（等待下载属于正常阻塞）。同时压缩探测长度，
+    // 让第一帧尽快出来。
+    const bool localStream = lowerPath.startsWith(QStringLiteral("http://127.0.0.1:")) ||
+                             lowerPath.startsWith(QStringLiteral("http://localhost:")) ||
+                             lowerPath.startsWith(QStringLiteral("http://[::1]:"));
+    if (localStream) {
+        av_dict_set(&options, "rw_timeout", "60000000", 0);
+        av_dict_set(&options, "probesize", "524288", 0);
+        av_dict_set(&options, "analyzeduration", "1000000", 0);
+    } else if (network) {
+        av_dict_set(&options, "reconnect", "1", 0);
+        av_dict_set(&options, "reconnect_streamed", "1", 0);
+        av_dict_set(&options, "reconnect_delay_max", "4", 0);
+        av_dict_set(&options, "rw_timeout", "15000000", 0);
+        // 国内视频站的 CDN 只认浏览器 UA，直连 m3u8 时用自定义 UA 会被判为非法客户端。
+        av_dict_set(&options, "user_agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    0);
+    }
+
+    int ret = avformat_open_input(&fmt, utf8Path.constData(), nullptr, &options);
+    av_dict_free(&options);
     if (ret < 0) {
         if (error)
-            *error = "无法打开文件: " + FFmpegUtils::errorString(ret);
+            *error = "无法打开媒体: " + FFmpegUtils::errorString(ret);
         return false;
     }
 
@@ -97,6 +126,13 @@ bool Demuxer::open(const QString& path, std::string* error)
     m_audioEnabled.store(true);
 
     return true;
+}
+
+bool Demuxer::isSeekable() const
+{
+    if (!m_fmt || m_duration <= 0.0)
+        return false;
+    return (m_fmt->ctx_flags & AVFMTCTX_UNSEEKABLE) == 0;
 }
 
 void Demuxer::close()

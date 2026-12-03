@@ -30,6 +30,10 @@ public:
     bool open(const QString& path, qint64 startPositionMs = 0);
     void stop();
 
+    // 边下边播的容器没有总时长信息，这里补一个“已知时长”，
+    // 让进度条能显示长度（仍不可拖动，先缓冲完再说）。
+    void setDurationHint(qint64 durationMs) { m_durationHintMs = durationMs; }
+
     void play();
     void pause();
     void togglePlayPause();
@@ -43,6 +47,7 @@ public:
 
     qint64 positionMs() const { return m_positionMs; }
     qint64 durationMs() const { return m_durationMs; }
+    bool isSeekable() const { return m_seekable; }
 
     double speed() const { return m_speed; }
     void setSpeed(double speed);
@@ -75,6 +80,7 @@ signals:
     void stateChanged(PlayerEngine::State state);
     void positionChanged(qint64 positionMs);
     void durationChanged(qint64 durationMs);
+    void seekableChanged(bool seekable);
     void videoFrameReady(const QImage& image, double aspect);
     void volumeChanged(int volume);
     void mutedChanged(bool muted);
@@ -107,7 +113,9 @@ private:
     QString m_path;
     MediaInfo m_info;
     qint64 m_durationMs = 0;
+    qint64 m_durationHintMs = 0;
     qint64 m_positionMs = 0;
+    bool m_seekable = false;
 
     bool m_hasVideo = false;
     bool m_hasAudio = false;

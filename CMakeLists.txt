@@ -13,7 +13,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 option(MATRIXPLAYER_HWACCEL "Build with hardware decoding support" ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network)
 find_package(FFmpeg REQUIRED COMPONENTS avformat avcodec avutil swscale swresample)
 find_package(SDL2 REQUIRED)
 
@@ -43,6 +43,10 @@ set(MATRIXPLAYER_SOURCES
     src/core/PlayerEngine.cpp
     src/core/PlaylistManager.h
     src/core/PlaylistManager.cpp
+    src/core/UrlResolver.h
+    src/core/UrlResolver.cpp
+    src/core/StreamServer.h
+    src/core/StreamServer.cpp
 
     src/ui/Theme.h
     src/ui/Theme.cpp
@@ -72,6 +76,8 @@ set(MATRIXPLAYER_SOURCES
     src/ui/EmptyState.cpp
     src/ui/FileDialog.h
     src/ui/FileDialog.cpp
+    src/ui/EpisodeDialog.h
+    src/ui/EpisodeDialog.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
     src/ui/WallpaperWindow.h
@@ -106,6 +112,7 @@ target_link_libraries(MatrixPlayer PRIVATE
     Qt6::Widgets
     Qt6::OpenGL
     Qt6::OpenGLWidgets
+    Qt6::Network
     FFmpeg::avformat
     FFmpeg::avcodec
     FFmpeg::avutil
@@ -153,6 +160,22 @@ if(WIN32)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     ${_runtime_dlls} $<TARGET_FILE_DIR:MatrixPlayer>
             COMMENT "Copying FFmpeg / SDL2 runtime DLLs")
+    endif()
+
+    # yt-dlp 负责把 YouTube 公开视频解析为可播放直链，随应用一起部署。
+    add_custom_command(TARGET MatrixPlayer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/yt-dlp.exe"
+                "$<TARGET_FILE_DIR:MatrixPlayer>/yt-dlp.exe"
+        COMMENT "Copying yt-dlp")
+
+    # 没有音视频合流格式时，yt-dlp 需要 ffmpeg.exe 下载后合并为本地文件。
+    if(FFMPEG_BIN_DIR AND EXISTS "${FFMPEG_BIN_DIR}/ffmpeg.exe")
+        add_custom_command(TARGET MatrixPlayer POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${FFMPEG_BIN_DIR}/ffmpeg.exe"
+                    "$<TARGET_FILE_DIR:MatrixPlayer>/ffmpeg.exe"
+            COMMENT "Copying ffmpeg executable")
     endif()
 
     # windeployqt: keep the build tree directly runnable (Qt DLLs + plugins).
