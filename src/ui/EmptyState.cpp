@@ -1,5 +1,6 @@
 #include "ui/EmptyState.h"
 
+#include "ui/BrandLogo.h"
 #include "ui/Theme.h"
 
 #include <QMouseEvent>
@@ -28,14 +29,14 @@ EmptyState::EmptyState(QWidget* parent)
         "QPushButton:pressed { background: #6A4CE8; }"));
     connect(button, &QPushButton::clicked, this, &EmptyState::openClicked);
     button->setObjectName(QStringLiteral("emptyOpenButton"));
-    button->move((width() - button->width()) / 2, height() / 2 + 96);
+    button->move((width() - button->width()) / 2, height() / 2 + 52);
     button->show();
 }
 
 void EmptyState::resizeEvent(QResizeEvent*)
 {
     if (auto* button = findChild<QPushButton*>(QStringLiteral("emptyOpenButton")))
-        button->move((width() - button->width()) / 2, height() / 2 + 96);
+        button->move((width() - button->width()) / 2, height() / 2 + 52);
 }
 
 void EmptyState::enterEvent(QEnterEvent*)
@@ -66,21 +67,7 @@ void EmptyState::paintEvent(QPaintEvent*)
     painter.drawEllipse(center + QPointF(0, -130), 330, 330);
 
     const QRectF iconRect(center.x() - 46, center.y() - 198, 92, 92);
-    QLinearGradient iconGradient(iconRect.topLeft(), iconRect.bottomRight());
-    iconGradient.setColorAt(0.0, QColor(124, 92, 255));
-    iconGradient.setColorAt(1.0, QColor(53, 207, 255));
-    QPainterPath iconPath;
-    iconPath.addRoundedRect(iconRect, 26, 26);
-    painter.fillPath(iconPath, iconGradient);
-
-    QPainterPath triangle;
-    const QPointF triangleCenter = iconRect.center() + QPointF(3, 0);
-    triangle.moveTo(triangleCenter + QPointF(-14, -20));
-    triangle.lineTo(triangleCenter + QPointF(22, 0));
-    triangle.lineTo(triangleCenter + QPointF(-14, 20));
-    triangle.closeSubpath();
-    painter.setBrush(QColor(255, 255, 255, 240));
-    painter.drawPath(triangle);
+    BrandLogo::paint(painter, iconRect, true, 0.55);
 
     QFont titleFont = font();
     titleFont.setPixelSize(27);
@@ -96,11 +83,4 @@ void EmptyState::paintEvent(QPaintEvent*)
     painter.setPen(QColor(150, 160, 180));
     painter.drawText(QRectF(0, center.y() - 36, width(), 28), Qt::AlignCenter,
                      QStringLiteral("拖入视频文件，或点击下方按钮开始播放"));
-
-    QFont hintFont = font();
-    hintFont.setPixelSize(11);
-    painter.setFont(hintFont);
-    painter.setPen(QColor(96, 104, 122));
-    painter.drawText(QRectF(0, center.y() + 32, width(), 22), Qt::AlignCenter,
-                     QStringLiteral("支持 MP4 · MKV · AVI · MOV · WEBM · FLV 等格式"));
 }

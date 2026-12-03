@@ -33,6 +33,7 @@ const QStringList& videoExtensions()
         QStringLiteral("webm"), QStringLiteral("m4v"), QStringLiteral("ts"),
         QStringLiteral("mpg"), QStringLiteral("mpeg"), QStringLiteral("rmvb"),
         QStringLiteral("3gp"), QStringLiteral("m2ts"),
+        QStringLiteral("m3u8"), QStringLiteral("m3u"),
     };
     return exts;
 }
@@ -416,6 +417,7 @@ QWidget* FileDialog::createToolbar()
     m_filterCombo = new QComboBox(bar);
     m_filterCombo->setFixedHeight(34);
     m_filterCombo->addItem(QStringLiteral("视频文件"));
+    m_filterCombo->addItem(QStringLiteral("种子文件"));
     m_filterCombo->addItem(QStringLiteral("所有文件"));
     m_filterCombo->setStyleSheet(
         QStringLiteral("QComboBox{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,16);"
@@ -679,7 +681,11 @@ void FileDialog::populate()
         if (!isDir) {
             if (m_mode == Mode::PickDirectory)
                 continue;
-            if (m_filterCombo && m_filterCombo->currentIndex() == 0 && !isVideoFile(info))
+            const int filter = m_filterCombo ? m_filterCombo->currentIndex() : 1;
+            if (filter == 0 && !isVideoFile(info))
+                continue;
+            if (filter == 1 && info.suffix().compare(QStringLiteral("torrent"),
+                                                    Qt::CaseInsensitive) != 0)
                 continue;
         }
         auto* item = new QListWidgetItem(info.fileName(), m_list);

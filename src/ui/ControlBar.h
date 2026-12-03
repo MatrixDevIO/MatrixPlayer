@@ -47,6 +47,8 @@ signals:
     void subtitleMenuRequested();
     void audioMenuRequested();
     void screenshotClicked();
+    // 下载当前视频到本地（站点视频由 yt-dlp 下载，本地文件直接复制）。
+    void downloadClicked();
     void settingsRequested();
     void playlistToggled();
     void loopToggled();
@@ -83,6 +85,7 @@ private:
     IconButton* m_subtitleButton = nullptr;
     IconButton* m_audioButton = nullptr;
     IconButton* m_screenshotButton = nullptr;
+    IconButton* m_downloadButton = nullptr;
     IconButton* m_settingsButton = nullptr;
     IconButton* m_wallpaperButton = nullptr;
     IconButton* m_loopButton = nullptr;

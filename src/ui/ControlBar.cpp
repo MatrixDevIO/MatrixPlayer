@@ -215,6 +215,9 @@ ControlBar::ControlBar(QWidget* parent)
     m_screenshotButton = new IconButton(IconButton::Icon::Screenshot, this);
     m_screenshotButton->setIconSize(18);
     m_screenshotButton->setToolTip(QStringLiteral("截图 (S)"));
+    m_downloadButton = new IconButton(IconButton::Icon::Download, this);
+    m_downloadButton->setIconSize(18);
+    m_downloadButton->setToolTip(QStringLiteral("下载视频 (Ctrl+D)"));
     m_settingsButton = new IconButton(IconButton::Icon::Settings, this);
     m_settingsButton->setIconSize(18);
     m_settingsButton->setToolTip(QStringLiteral("画面调节"));
@@ -237,6 +240,7 @@ ControlBar::ControlBar(QWidget* parent)
     rightLayout->addWidget(m_subtitleButton);
     rightLayout->addWidget(m_audioButton);
     rightLayout->addWidget(m_screenshotButton);
+    rightLayout->addWidget(m_downloadButton);
     rightLayout->addWidget(m_settingsButton);
     rightLayout->addWidget(m_wallpaperButton);
     rightLayout->addWidget(m_loopButton);
@@ -265,6 +269,8 @@ ControlBar::ControlBar(QWidget* parent)
     connect(m_audioButton, &QAbstractButton::clicked, this, &ControlBar::audioMenuRequested);
     connect(m_screenshotButton, &QAbstractButton::clicked, this,
             &ControlBar::screenshotClicked);
+    connect(m_downloadButton, &QAbstractButton::clicked, this,
+            &ControlBar::downloadClicked);
     connect(m_settingsButton, &QAbstractButton::clicked, this,
             &ControlBar::settingsRequested);
     connect(m_wallpaperButton, &QAbstractButton::clicked, this,
@@ -311,9 +317,9 @@ void ControlBar::reflow()
     // 而不是被三组总宽度挤出边界。
     // 顺序即优先级：先收起“画面调节”，最后才动清晰度 / 倍速。
     const QList<QWidget*> hideOrder = {
-        m_settingsButton, m_screenshotButton, m_wallpaperButton, m_loopButton,
-        m_stopButton,     m_audioButton,      m_subtitleButton, m_qualityButton,
-        m_speedButton,
+        m_settingsButton, m_screenshotButton, m_downloadButton, m_wallpaperButton,
+        m_loopButton,     m_stopButton,       m_audioButton,     m_subtitleButton,
+        m_qualityButton,  m_speedButton,
     };
 
     m_wallpaperButton->setVisible(m_wallpaperSupported);

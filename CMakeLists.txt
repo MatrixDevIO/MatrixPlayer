@@ -47,6 +47,10 @@ set(MATRIXPLAYER_SOURCES
     src/core/UrlResolver.cpp
     src/core/StreamServer.h
     src/core/StreamServer.cpp
+    src/core/TorrentEngine.h
+    src/core/TorrentEngine.cpp
+    src/core/Dht.h
+    src/core/Dht.cpp
 
     src/ui/Theme.h
     src/ui/Theme.cpp
@@ -224,3 +228,53 @@ set_target_properties(MatrixPlayer PROPERTIES
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
 )
+
+# ---------------------------------------------------------------------------
+# 开发用探针：命令行验证种子引擎（默认关闭，不影响正式构建）
+# ---------------------------------------------------------------------------
+option(MATRIXPLAYER_TORRENT_PROBE "Build console probe for TorrentEngine" OFF)
+if(MATRIXPLAYER_TORRENT_PROBE)
+    add_executable(torrent_probe
+        tools/torrent_probe.cpp
+        src/core/TorrentEngine.cpp
+        src/core/TorrentEngine.h
+        src/core/Dht.cpp
+        src/core/Dht.h
+        src/core/StreamServer.cpp
+        src/core/StreamServer.h
+    )
+    target_include_directories(torrent_probe PRIVATE src)
+    target_link_libraries(torrent_probe PRIVATE Qt6::Core Qt6::Network)
+endif()
+
+# ---------------------------------------------------------------------------
+# 开发用探针：命令行跑一遍站点解析，确认能拿到可播放地址（默认关闭）
+# ---------------------------------------------------------------------------
+option(MATRIXPLAYER_RESOLVE_PROBE "Build console probe for UrlResolver" OFF)
+if(MATRIXPLAYER_RESOLVE_PROBE)
+    add_executable(resolve_probe
+        tools/resolve_probe.cpp
+        src/core/UrlResolver.cpp
+        src/core/UrlResolver.h
+        src/core/StreamServer.cpp
+        src/core/StreamServer.h
+        src/core/PlaylistManager.cpp
+        src/core/PlaylistManager.h
+    )
+    target_include_directories(resolve_probe PRIVATE src)
+    target_link_libraries(resolve_probe PRIVATE Qt6::Core Qt6::Network Qt6::Gui)
+endif()
+
+# ---------------------------------------------------------------------------
+# 开发用预览：把品牌图形按多个尺寸渲染成 PNG 检查（默认关闭）
+# ---------------------------------------------------------------------------
+option(MATRIXPLAYER_LOGO_PREVIEW "Build logo preview renderer" OFF)
+if(MATRIXPLAYER_LOGO_PREVIEW)
+    add_executable(logo_preview
+        tools/logo_preview.cpp
+        src/ui/BrandLogo.cpp
+        src/ui/BrandLogo.h
+    )
+    target_include_directories(logo_preview PRIVATE src)
+    target_link_libraries(logo_preview PRIVATE Qt6::Core Qt6::Gui)
+endif()

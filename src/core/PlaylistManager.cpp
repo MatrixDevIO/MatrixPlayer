@@ -62,6 +62,7 @@ QStringList PlaylistManager::videoFilters()
         QStringLiteral("*.webm"), QStringLiteral("*.ts"),   QStringLiteral("*.m2ts"),
         QStringLiteral("*.m4v"),  QStringLiteral("*.mpg"),  QStringLiteral("*.mpeg"),
         QStringLiteral("*.3gp"),  QStringLiteral("*.ogv"),  QStringLiteral("*.rmvb"),
+        QStringLiteral("*.m3u8"), QStringLiteral("*.m3u"),
     };
 }
 

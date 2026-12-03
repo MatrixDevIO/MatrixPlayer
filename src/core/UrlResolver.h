@@ -101,8 +101,19 @@ public:
     void setMaxHeight(int height);
     int maxHeight() const { return m_maxHeight; }
 
+    // 当前媒体地址需要走的 HTTP 代理（形如 http://127.0.0.1:7890）。
+    // 只有境外站点（YouTube）会返回，播放时交给 FFmpeg，保证与解析同一个出口。
+    QString mediaProxy() const { return m_mediaProxy; }
+
     // 只解析站点视频标题（不下载、不解析流地址），供播放列表展示。
     void fetchSiteTitle(const QString& text);
+
+    // 下载：把站点视频 / 直链 / HLS 保存为本地文件。
+    // targetPath 由调用方通过保存对话框确定，容器跟随扩展名（mp4 / mkv）。
+    void saveMedia(const QString& pageUrl, const QString& targetPath, int maxHeight);
+    // 取消正在进行的下载（保留已下载的 .part 文件，下次可续传）。
+    void cancelSave();
+    bool isSaving() const { return m_saveProcess != nullptr; }
 
 signals:
     void pageReady(const UrlResolver::PagePreview& preview);
@@ -117,6 +128,9 @@ signals:
     void streamFinished(const QString& pageUrl, const QString& path, bool ok);
     // 边下边播期间的缓冲进度（已接收字节数与百分比，百分比未知时为 -1）。
     void streamBuffered(qint64 bytes, int percent);
+    // 下载到本地文件的进度与结果（message 为失败原因，成功时为空）。
+    void saveProgress(int percent);
+    void saveFinished(const QString& path, bool ok, const QString& message);
 
 private:
     void handlePageReply(QNetworkReply* reply);
@@ -127,14 +141,39 @@ private:
     // 已经解析不出条目；这里先抓一次页面，取出第一集的 vid 再按单集解析。
     void resolveTencentAlbum(const QString& pageUrl);
     void handleTencentPageReply(QNetworkReply* reply);
+    void handleTencentEpisodesReply(QNetworkReply* reply);
     // 边下边播：yt-dlp 把合并后的数据写到标准输出，同时写入缓存文件。
     void startSiteStream(const QString& pageUrl, const QString& videoId, qint64 durationMs);
+    // YouTube 只剩分流格式（video only + audio only）：用 ffmpeg 双输入 remux
+    // 成 matroska 写到标准输出，播放器照样边收边播，不必等整段下载完成。
+    void startYouTubeRemux(const QString& pageUrl, const QString& videoId,
+                          const QString& videoUrl, const QString& audioUrl,
+                          qint64 durationMs);
     void handleStreamData();
     void handleStreamFinished(QProcess* process);
     void emitStreamReadyIfNeeded();
     void startNextTitleFetch();
     void handleTitleProcessFinished(QProcess* process);
     void handleEpisodesFinished(QProcess* process);
+    // 爱奇艺：播放页已改成纯 JS 渲染 + 请求签名，yt-dlp 的提取器拿不到地址。
+    // 这里自己走两步：先取服务端渲染页里的 tvid，再用带签名的 dash 接口换 m3u8。
+    void resolveIQiyi(const QString& pageUrl);
+    void handleIQiyiPageReply(QNetworkReply* reply);
+    void requestIQiyiDash();
+    void handleIQiyiDashReply(QNetworkReply* reply);
+    void fetchIQiyiEpisodes(const QString& pageUrl);
+    // 腾讯：yt-dlp 给出的 m3u8 不带 vkey，CDN 会把这类请求限速到 1KB/s 以下
+    // （清单能秒回，分片几乎不动）。官方 getinfo 接口能拿到带 vkey 的完整 mp4，
+    // 实测同一网络下 3MB/s，且支持 Range，可以直接边下边播 + 拖动。
+    void resolveTencentStream(const QString& pageUrl, const QString& vid);
+    void requestTencentInfo(const QString& defn);
+    void handleTencentInfoReply(QNetworkReply* reply);
+    // 多源测速：腾讯同一路的视频会挂在多个 CDN 域名上，取响应最快的那个。
+    void probeMediaSources(const QStringList& candidates, qint64 durationMs);
+    void handleMediaProbeFinished(QNetworkReply* reply, const QString& url, qint64 startedMs);
+    void finishMediaProbe();
+    void handleSaveOutput();
+    void handleSaveFinished(QProcess* process);
     void finish();
 
     QNetworkAccessManager* m_network = nullptr;
@@ -158,10 +197,37 @@ private:
     // 腾讯专辑页 → 单集：抓页面时记下专辑地址与页面标题，
     // 解析完成后把请求地址还原成专辑链接，播放列表里的标题映射才不会错位。
     QNetworkReply* m_tencentReply = nullptr;
+    QNetworkReply* m_tencentEpisodesReply = nullptr;
     QString m_tencentAlbumUrl;
     QString m_tencentAlbumTitle;
     QString m_tencentOriginalUrl;
+    QString m_tencentEpisodesAlbumUrl;
+    // 腾讯 getinfo：vid → 带 vkey 的 mp4 地址（回落到 yt-dlp 时用 skip 标记避免死循环）。
+    QNetworkReply* m_tencentInfoReply = nullptr;
+    QString m_tencentInfoPageUrl;
+    QString m_tencentInfoVid;
+    QString m_tencentInfoDefn;
+    bool m_tencentInfoRetried = false;
+    bool m_tencentSkipInfo = false;
+    // 多源探测：候选清单地址、每个探测请求的句柄、当前最快的那个。
+    QStringList m_mediaCandidates;
+    QVector<QNetworkReply*> m_mediaProbes;
+    QString m_mediaBestUrl;
+    qint64 m_mediaBestMs = -1;
+    qint64 m_mediaProbeDurationMs = 0;
+    int m_mediaProbesLeft = 0;
+    bool m_mediaProbing = false;
+    // 爱奇艺单集解析：页面 → tvid / albumId → dash 签名 → 本地 m3u8
+    QNetworkReply* m_iqiyiReply = nullptr;
+    QString m_iqiyiPageUrl;
+    QString m_iqiyiTvId;
+    QString m_iqiyiAlbumId;
+    QString m_iqiyiTitle;
+    qint64 m_iqiyiDurationMs = 0;
+    bool m_iqiyiForEpisodes = false;
     int m_maxHeight = 0;
+    // 解析境外站点时使用的代理，播放其 CDN 地址时要复用同一出口。
+    QString m_mediaProxy;
     QString m_sitePageUrl;
     QString m_siteVideoId;
     QString m_siteDownloadPath;
@@ -178,6 +244,12 @@ private:
     int m_lastDownloadPercent = -1;
     bool m_siteDownloading = false;
     bool m_siteTimedOut = false;
+    // 下载任务（与播放解析完全独立，不影响当前播放）。
+    QProcess* m_saveProcess = nullptr;
+    QString m_saveTarget;
+    QString m_saveErrorBuffer;
+    int m_saveLastPercent = -1;
+    bool m_saveCancelled = false;
     StreamServer* m_streamServer = nullptr;
     PagePreview m_preview;
     QByteArray m_html;

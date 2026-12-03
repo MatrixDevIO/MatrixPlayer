@@ -302,6 +302,20 @@ void IconButton::drawIcon(QPainter& painter, const QRectF& area, const QColor& c
         painter.drawLine(QPointF(-3.0, -7.8), QPointF(3.0, -7.8));
         break;
     }
+    case Icon::Download: {
+        // 向下箭头落入托盘：表示“保存到本地”。
+        line(0.0, -8.5, 0.0, 3.5);
+        QPainterPath arrow;
+        arrow.moveTo(-3.6, 0.0);
+        arrow.lineTo(0.0, 3.8);
+        arrow.lineTo(3.6, 0.0);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(arrow);
+        line(-8.0, 6.0, -8.0, 8.5);
+        line(-8.0, 8.5, 8.0, 8.5);
+        line(8.0, 8.5, 8.0, 6.0);
+        break;
+    }
     case Icon::Wallpaper: {
         painter.drawRoundedRect(QRectF(-9.5, -8.0, 19, 13), 2.4, 2.4);
         line(-3.0, 8.0, 3.0, 8.0);

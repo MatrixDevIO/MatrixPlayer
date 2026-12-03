@@ -1,15 +1,16 @@
 #include "ui/MainWindow.h"
 
 #include "core/FFmpegUtils.h"
+#include "core/Demuxer.h"
 #include "core/SubtitleOverlay.h"
 #include "core/SubtitleService.h"
+#include "core/TorrentEngine.h"
 #include "core/UrlResolver.h"
 #include "core/VideoRender.h"
 #include "platform/WallpaperMode.h"
 #include "ui/BrandLogo.h"
 #include "ui/ControlBar.h"
 #include "ui/EmptyState.h"
-#include "ui/EpisodeDialog.h"
 #include "ui/FileDialog.h"
 #include "ui/I18n.h"
 #include "ui/IconButton.h"
@@ -53,18 +54,23 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QImage>
+#include <QEventLoop>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPalette>
 #include <QPixmap>
 #include <QScreen>
 #include <QSettings>
 #include <QSlider>
 #include <QStandardPaths>
+#include <QRegularExpression>
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QVariantAnimation>
 #include <QVBoxLayout>
 #include <QVector>
@@ -83,10 +89,58 @@
 namespace {
 
 constexpr int PlaylistWidth = 320;
+constexpr int PlaylistMinWidth = 240;
+constexpr int PlaylistWidthSafetyMargin = 320; // 视频区域至少保留的宽度
 constexpr int ControlBarHeight = 92;
 #ifdef Q_OS_WIN
 constexpr int WallpaperHotkeyId = 0xB001;
 #endif
+
+// 播放列表左边缘的拖动分隔条：只负责显示，鼠标按下由 MainWindow 的全局事件过滤处理，
+// 这样不会被「拖动窗口」的逻辑抢走。
+class PlaylistResizeGrip : public QWidget {
+public:
+    explicit PlaylistResizeGrip(QWidget* parent)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setToolTip(QStringLiteral("拖动调整播放列表宽度，双击恢复默认"));
+    }
+
+    void setActive(bool active)
+    {
+        if (m_active == active)
+            return;
+        m_active = active;
+        update();
+    }
+
+    void setHovered(bool hovered)
+    {
+        if (m_hovered == hovered)
+            return;
+        m_hovered = hovered;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        if (!m_hovered && !m_active)
+            return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(124, 92, 255, m_active ? 225 : 130));
+        const qreal lineWidth = m_active ? 3.0 : 2.0;
+        painter.drawRoundedRect(QRectF((width() - lineWidth) / 2.0, 0, lineWidth, height()),
+                                lineWidth / 2.0, lineWidth / 2.0);
+    }
+
+private:
+    bool m_hovered = false;
+    bool m_active = false;
+};
 
 QString videoDialogFilter()
 {
@@ -109,7 +163,59 @@ void logDragEvent(const QString& message)
            << message << '\n';
 }
 
+// 剧集地址比对忽略查询参数与末尾斜杠（同一集可能带 tvid 等追踪参数）。
+QString pageKeyOf(QString url)
+{
+    const int query = url.indexOf(QLatin1Char('?'));
+    if (query > 0)
+        url.truncate(query);
+    while (url.endsWith(QLatin1Char('/')))
+        url.chop(1);
+    return url;
+}
+
+// 在分集列表里定位某一集：完整地址 → tvid → 去参数比对。
+// 爱奇艺每集页面地址相同，只有 tvid 不同，直接比 pageKey 会全部命中第一集。
+int episodeIndexFor(const QList<UrlResolver::Episode>& episodes, const QString& url)
+{
+    if (url.isEmpty())
+        return -1;
+    for (int i = 0; i < episodes.size(); ++i) {
+        if (episodes.at(i).url == url)
+            return i;
+    }
+    const QString wantedTvId =
+        QUrlQuery(QUrl(url)).queryItemValue(QStringLiteral("tvid"));
+    if (!wantedTvId.isEmpty()) {
+        for (int i = 0; i < episodes.size(); ++i) {
+            if (QUrlQuery(QUrl(episodes.at(i).url)).queryItemValue(QStringLiteral("tvid"))
+                == wantedTvId) {
+                return i;
+            }
+        }
+    }
+    const QString wanted = pageKeyOf(url);
+    for (int i = 0; i < episodes.size(); ++i) {
+        if (pageKeyOf(episodes.at(i).url) == wanted)
+            return i;
+    }
+    return -1;
+}
+
+// 临时诊断：记录所有会往播放列表写入条目的调用，定位「点剧集却多出一行」。
+void logPlaylistDebug(const QString& message){
+    QFile file(QDir::tempPath() + QStringLiteral("/matrixplayer_playlist.log"));
+    if (!file.open(QIODevice::Append | QIODevice::Text))
+        return;
+    QTextStream stream(&file);
+    stream << QDateTime::currentDateTime().toString(QStringLiteral("hh:mm:ss.zzz")) << ' '
+           << message << '\n';
+}
+
 } // namespace
+
+// 定义在后面，构造函数里的解析回调需要提前声明。
+bool isHlsPlaylistPath(const QString& path);
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -131,6 +237,7 @@ MainWindow::MainWindow(QWidget* parent)
     buildUi();
     connectEngine();
     restoreSettings();
+    logPlaylistDebug(QStringLiteral("APP_START build=2026-12-03T12:44"));
 
     m_urlResolver = new UrlResolver(this);
     connect(m_urlResolver, &UrlResolver::pageReady, this,
@@ -141,11 +248,23 @@ MainWindow::MainWindow(QWidget* parent)
                     storeSiteTitle(preview.requestedUrl, preview.title);
                 }
                 if (preview.isMedia && !preview.finalUrl.isEmpty()) {
+                    logPlaylistDebug(QStringLiteral("pageReady req=%1 final=%2 directEpisode=%3 pendingIndex=%4")
+                                         .arg(preview.requestedUrl, preview.finalUrl)
+                                         .arg(m_directEpisodePlay ? 1 : 0)
+                                         .arg(m_pendingPlayIndex));
                     m_pendingMediaTitle = preview.title;
                     m_pendingDurationMs = preview.durationMs;
                     m_streamingPlayback = preview.streaming;
-                    if (preview.streaming)
+                    // 只有「本次请求还没收到缓冲完成通知」时才清缓存路径；
+                    // 小视频可能在开播前就下完了，这时要保留，否则进度条会一直拖不动。
+                    if (preview.streaming && m_streamCachePageUrl != preview.requestedUrl)
                         m_streamCachePath.clear();
+                    // 播放列表里点开的剧集：不写入列表，解析完成直接开播。
+                    if (m_directEpisodePlay) {
+                        m_directEpisodePlay = false;
+                        playDirectResolved(preview.finalUrl);
+                        return;
+                    }
                     // 播放列表中保存的是站点原链接，解析完成后只替换本次打开的地址。
                     if (m_pendingPlayIndex >= 0) {
                         const int index = m_pendingPlayIndex;
@@ -153,14 +272,47 @@ MainWindow::MainWindow(QWidget* parent)
                         playResolved(index, preview.finalUrl);
                         return;
                     }
-                    openPath(preview.finalUrl);
+                    // 解析结果本身是 HLS 清单（站点缓存 / 直链）：直接播放，不写入列表。
+                    if (isHlsPlaylistPath(preview.finalUrl)) {
+                        playDirectResolved(preview.finalUrl);
+                        return;
+                    }
+                    // 从页面解析出来的直链不能当列表条目：条目名会变成一长串网址，
+                    // 下次也无法重新解析。列表里保留原始页面地址 + 标题，直链只用于本次播放。
+                    const QString pageUrl = preview.requestedUrl.isEmpty()
+                                                ? preview.finalUrl
+                                                : preview.requestedUrl;
+                    if (pageUrl != preview.finalUrl) {
+                        int index = m_playlistModel.files().indexOf(pageUrl);
+                        if (index < 0)
+                            index = m_playlistModel.addFile(pageUrl);
+                        if (index >= 0) {
+                            QString title = preview.title.trimmed();
+                            if (title.isEmpty())
+                                title = m_urlTitles.value(UrlResolver::sitePageUrl(pageUrl));
+                            if (!title.isEmpty())
+                                storeSiteTitle(pageUrl, title);
+                            m_pendingPlayIndex = -1;
+                            updatePlaylistUi();
+                            playResolved(index, preview.finalUrl);
+                            return;
+                        }
+                    }
+                    openPath(preview.finalUrl, false);
                     return;
                 }
                 m_pendingPlayIndex = -1;
+                m_directEpisodePlay = false;
+                // 解析结果不是可播放的媒体：撤销剧集高亮，避免点亮一集却什么都没播。
+                m_directEpisodeUrl.clear();
+                m_playlistPanel->setPlayingEpisode(QString());
                 showUrlPreview(preview.title, preview.notice, preview.cover, preview.finalUrl);
             });
     connect(m_urlResolver, &UrlResolver::failed, this, [this](const QString& message) {
         m_pendingPlayIndex = -1;
+        m_directEpisodePlay = false;
+        m_directEpisodeUrl.clear();
+        m_playlistPanel->setPlayingEpisode(QString());
         m_pendingMediaTitle.clear();
         m_qualitySeekMs = -1;
         m_switchingQuality = false;
@@ -194,14 +346,66 @@ MainWindow::MainWindow(QWidget* parent)
                     15000);
             });
     connect(m_urlResolver, &UrlResolver::streamFinished, this,
-            [this](const QString&, const QString& path, bool ok) {
+            [this](const QString& pageUrl, const QString& path, bool ok) {
                 if (!ok) {
                     m_streamCachePath.clear();
+                    m_streamCachePageUrl.clear();
+                    m_pendingStreamSeekMs = -1;
                     return;
                 }
                 m_streamCachePath = path;
-                if (m_streamingPlayback)
+                m_streamCachePageUrl = pageUrl;
+                if (!m_streamingPlayback)
+                    return;
+                if (m_pendingStreamSeekMs >= 0) {
+                    // 缓冲期间用户拖过进度条：下载一完成就切到本地文件并跳过去。
+                    const qint64 target = m_pendingStreamSeekMs;
+                    m_pendingStreamSeekMs = -1;
+                    switchToStreamCache(target);
+                } else {
                     m_toast->showMessage(QStringLiteral("缓冲完成，现在可以拖动进度条"), 3000);
+                }
+            });
+    connect(m_urlResolver, &UrlResolver::saveProgress, this, [this](int percent) {
+        const QString message = m_batchDownloadActive
+            ? QStringLiteral("正在批量下载 %1/%2 集… %3%")
+                  .arg(m_batchDownloadIndex + 1)
+                  .arg(m_batchDownloadEpisodes.size())
+                  .arg(percent)
+            : QStringLiteral("正在下载… %1%").arg(percent);
+        m_toast->showMessage(message, 15000);
+    });
+    connect(m_urlResolver, &UrlResolver::saveFinished, this,
+            [this](const QString& path, bool ok, const QString& message) {
+                if (m_batchDownloadActive) {
+                    if (ok) {
+                        ++m_batchDownloadSuccesses;
+                    } else {
+                        ++m_batchDownloadFailures;
+                        if (m_batchDownloadFirstError.isEmpty()) {
+                            const QString episodeTitle =
+                                m_batchDownloadEpisodes.value(m_batchDownloadIndex).title;
+                            m_batchDownloadFirstError =
+                                QStringLiteral("%1：%2")
+                                    .arg(episodeTitle.isEmpty()
+                                             ? QStringLiteral("某一集")
+                                             : episodeTitle,
+                                         message);
+                        }
+                    }
+                    ++m_batchDownloadIndex;
+                    QTimer::singleShot(0, this, &MainWindow::startNextEpisodeDownload);
+                    return;
+                }
+                if (!ok) {
+                    m_toast->showMessage(QStringLiteral("下载未完成：%1").arg(message), 6000);
+                } else {
+                    m_toast->showMessage(
+                        QStringLiteral("已保存到 %1")
+                            .arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath())),
+                        8000);
+                }
+                m_toast->raise();
             });
     connect(m_urlResolver, &UrlResolver::siteTitleReady, this,
             [this](const QString& url, const QString& title) {
@@ -220,6 +424,41 @@ MainWindow::MainWindow(QWidget* parent)
             });
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this,
             &MainWindow::onClipboardChanged);
+
+    // 种子 / 磁力链接：自带顺序下载器，凑够缓冲再交给播放器。
+    m_torrent = new TorrentEngine(this);
+    connect(m_torrent, &TorrentEngine::statusMessage, this, [this](const QString& message) {
+        m_toast->showMessage(message, 15000);
+        m_toast->raise();
+    });
+    connect(m_torrent, &TorrentEngine::failed, this, [this](const QString& message) {
+        m_toast->showMessage(message, 9000);
+        m_toast->raise();
+        if (!m_engine.hasMedia()) {
+            m_emptyState->show();
+            m_emptyState->raise();
+        }
+    });
+    connect(m_torrent, &TorrentEngine::ready, this,
+            [this](const QString& streamUrl, const QString& title) {
+                // 本地流地址按「直接播放」处理：不写播放列表，播完不跳列表下一集。
+                m_torrentStreamUrl = streamUrl;
+                playDirect(streamUrl, title);
+                m_toast->showMessage(
+                    QStringLiteral("种子边下边播：%1").arg(title), 4000);
+                m_toast->raise();
+            });
+    // 开播前显示缓冲进度；元数据还没到手时（total 为 0）保留状态提示，不刷「0 MB」。
+    connect(m_torrent, &TorrentEngine::progress, this,
+            [this](qint64 done, qint64 total) {
+                if (m_engine.hasMedia() || total <= 0)
+                    return;
+                const QString text = QStringLiteral("正在缓冲种子…%1 / %2 MB")
+                                         .arg(done / (1024 * 1024))
+                                         .arg(total / (1024 * 1024));
+                m_toast->showMessage(text, 15000);
+                m_toast->raise();
+            });
 
     m_uiTimer = new QTimer(this);
     m_uiTimer->setInterval(40);
@@ -317,6 +556,13 @@ void MainWindow::buildUi()
             handleUrl(url);
     });
 
+    // 播放列表左边缘的拖动分隔条：拖动即改变面板宽度（视频区同步收缩）。
+    // 播放列表左边缘的拖动分隔条：只做视觉提示，拖动由 eventFilter 统一处理。
+    if (auto* grip = new PlaylistResizeGrip(m_body)) {
+        grip->setVisible(false);
+        m_playlistGrip = grip;
+    }
+
     // 播放列表折叠手柄：独立浮动层，absolute 定位浮在视频之上，不参与布局。
     m_playlistHandle = new IconButton(IconButton::Icon::ChevronRight, m_body);
     m_playlistHandle->setIconSize(18);
@@ -360,16 +606,21 @@ void MainWindow::buildUi()
     connect(m_controlBar, &ControlBar::seekRequested, this, [this](qint64 position) {
         m_scrubbing = false;
         if (m_streamingPlayback) {
-            // 边下边播时容器长度未知，只有整段下载完才能可靠拖动。
+            // 边下边播的管道容器没有索引，不能随机 seek。缓冲完成后换成本地文件
+            // 再跳；没完成就先记住目标，别让这一次拖动白费。
+            m_pendingStreamSeekMs = position;
             if (m_streamCachePath.isEmpty()) {
-                showToast(QStringLiteral("正在边下边播，缓冲完成后才能拖动进度"));
+                showToast(QStringLiteral("正在缓冲，完成后自动跳到 %1")
+                              .arg(FFmpegUtils::formatTime(position)));
                 m_controlBar->setTime(m_engine.positionMs(), m_engine.durationMs());
                 return;
             }
             switchToStreamCache(position);
+            m_pendingStreamSeekMs = -1;
             showControls();
             return;
         }
+        m_pendingStreamSeekMs = -1;
         m_engine.seek(position);
         showControls();
     });
@@ -391,6 +642,8 @@ void MainWindow::buildUi()
     connect(m_controlBar, &ControlBar::audioMenuRequested, this,
             [this] { showAudioMenu(QCursor::pos()); });
     connect(m_controlBar, &ControlBar::screenshotClicked, this, &MainWindow::takeScreenshot);
+    connect(m_controlBar, &ControlBar::downloadClicked, this,
+            &MainWindow::downloadCurrentMedia);
     connect(m_controlBar, &ControlBar::settingsRequested, this, &MainWindow::showSettingsPanel);
     connect(m_controlBar, &ControlBar::playlistToggled, this, &MainWindow::togglePlaylist);
     connect(m_controlBar, &ControlBar::loopToggled, this, &MainWindow::cycleLoopMode);
@@ -441,6 +694,30 @@ void MainWindow::buildUi()
     });
     connect(m_playlistPanel, &PlaylistPanel::contextMenuRequested, this,
             &MainWindow::showPlaylistItemMenu);
+    connect(m_playlistPanel, &PlaylistPanel::episodeActivated, this,
+            [this](const QString& url, const QString& title) {
+                playSiteEpisode(UrlResolver::Episode{title, url, 0});
+            });
+    connect(m_playlistPanel, &PlaylistPanel::episodesRequested, this,
+            [this](const QString& pageUrl) {
+                if (pageUrl.isEmpty())
+                    return;
+                // 双击一个条目：展开它在整部剧里的全部剧集。
+                if (m_playlistPanel->hasEpisodeGroup(pageUrl)) {
+                    m_playlistPanel->toggleEpisodeGroup(pageUrl);
+                    return;
+                }
+                if (!UrlResolver::isSupportedSiteUrl(pageUrl)) {
+                    // 本地视频本来就没有剧集：双击直接播放这一条。
+                    const int index = m_playlistModel.files().indexOf(pageUrl);
+                    if (index >= 0)
+                        playIndex(index);
+                    return;
+                }
+                requestSiteEpisodes(pageUrl, SiteIntent::Expand);
+            });
+    connect(m_playlistPanel, &PlaylistPanel::batchDownloadRequested, this,
+            &MainWindow::downloadEpisodes);
 
     connect(m_settingsPanel, &SettingsPanel::pictureChanged, &m_engine,
             &PlayerEngine::setPictureParams);
@@ -494,7 +771,10 @@ void MainWindow::connectEngine()
         m_controlBar->setTime(m_engine.positionMs(), duration);
     });
     connect(&m_engine, &PlayerEngine::seekableChanged, this, [this](bool seekable) {
-        m_controlBar->setSeekable(seekable);
+        // 边下边播的管道容器天然不可 seek，滑块仍要能拖（拖动会记住目标位置，
+        // 缓冲完成后切到本地文件再跳）。open() 会在 mediaOpened 之后发这个信号，
+        // 不能让它把 handleMediaOpened 里刚设好的可拖状态覆盖掉。
+        m_controlBar->setSeekable(seekable || m_streamingPlayback);
     });
     connect(&m_engine, &PlayerEngine::videoFrameReady, this,
             &MainWindow::handleVideoFrame);
@@ -561,6 +841,7 @@ void MainWindow::createShortcuts()
     });
     addShortcut(QKeySequence(Qt::Key_M), [this] { m_engine.setMuted(!m_engine.isMuted()); });
     addShortcut(QKeySequence(Qt::Key_S), [this] { takeScreenshot(); });
+    addShortcut(QKeySequence(QStringLiteral("Ctrl+D")), [this] { downloadCurrentMedia(); });
     addShortcut(QKeySequence(Qt::Key_F), [this] { setFullscreen(!isFullscreenState()); });
     addShortcut(QKeySequence(Qt::Key_Escape), [this] {
         if (isFullscreenState())
@@ -638,7 +919,13 @@ void MainWindow::restoreSettings()
         settings.value(QStringLiteral("ui/playlistVisible"), true).toBool();
     m_playlistCollapsed =
         settings.value(QStringLiteral("ui/playlistCollapsed"), false).toBool();
-    m_playlistWidth = m_playlistCollapsed ? 0 : PlaylistWidth;
+    // 恢复用户拖出来的宽度（限制在合理范围，避免旧配置把窗口挤没）。
+    m_playlistPreferredWidth = qBound(PlaylistMinWidth,
+                                      settings.value(QStringLiteral("ui/playlistWidth"),
+                                                     PlaylistWidth)
+                                          .toInt(),
+                                      900);
+    m_playlistWidth = m_playlistCollapsed ? 0 : m_playlistPreferredWidth;
     setPlaylistCollapsed(m_playlistCollapsed, false);
     m_controlBar->setPlaylistVisible(m_playlistVisible);
     m_playlistPanel->setVisible(m_playlistVisible);
@@ -656,6 +943,15 @@ void MainWindow::restoreSettings()
     }
 
     QStringList files = settings.value(QStringLiteral("playlist/files")).toStringList();
+    // 旧版本会把站点解析出的本地清单（MatrixPlayerCache 下的 m3u8/m3u）当成视频存进列表，
+    // 这类缓存文件不该出现在播放列表里，加载时直接丢弃。
+    for (int i = files.size() - 1; i >= 0; --i) {
+        const QString file = files.at(i);
+        const bool hls = file.endsWith(QStringLiteral(".m3u8"), Qt::CaseInsensitive) ||
+                         file.endsWith(QStringLiteral(".m3u"), Qt::CaseInsensitive);
+        if (hls && QDir::fromNativeSeparators(file).contains(QStringLiteral("MatrixPlayerCache/")))
+            files.removeAt(i);
+    }
     m_playlistModel.setFiles(files);
     m_playlistModel.setCurrentIndex(
         settings.value(QStringLiteral("playlist/current"), -1).toInt());
@@ -700,9 +996,63 @@ void MainWindow::saveSettings()
     settings.sync();
 }
 
+// 从路径判断是否为 HLS 清单（本地 .m3u8/.m3u，或带查询参数的网络 m3u8）。
+bool isHlsPlaylistPath(const QString& path)
+{
+    QString probe = path.trimmed();
+    const int query = probe.indexOf(QLatin1Char('?'));
+    if (query >= 0)
+        probe.truncate(query);
+    return probe.endsWith(QStringLiteral(".m3u8"), Qt::CaseInsensitive) ||
+           probe.endsWith(QStringLiteral(".m3u"), Qt::CaseInsensitive);
+}
+
+void MainWindow::playTorrent(const QString& source)
+{
+    if (!m_torrent || source.trimmed().isEmpty())
+        return;
+    if (m_engine.hasMedia()) {
+        saveProgress();
+        m_engine.stop();
+    }
+    // 种子播放走「直接播放」，不进播放列表。
+    m_directPlayback = false;
+    m_directEpisodeUrl.clear();
+    m_directEpisodeTitle.clear();
+    m_pendingPlayIndex = -1;
+    m_torrentStreamUrl.clear();
+    m_playlistPanel->setPlayingEpisode(QString());
+    updatePlaylistUi();
+    showControls();
+    showToast(QStringLiteral("正在读取种子信息…"));
+    m_torrent->start(source.trimmed());
+}
+
 void MainWindow::openPath(const QString& path)
 {
+    openPath(path, true);
+}
+
+void MainWindow::openPath(const QString& path, bool directHls)
+{
+    logPlaylistDebug(QStringLiteral("openPath path=%1 directHls=%2")
+                         .arg(path)
+                         .arg(directHls ? 1 : 0));
+    // HLS 清单直接播放，不往播放列表里添加条目，也不接管列表的「下一集」逻辑。
+    // 站点解析回调传 false：那种 finalUrl 的 m3u8 需要保留边下边播/标题等状态。
+    if (directHls && isHlsPlaylistPath(path)) {
+        playDirect(path, QString());
+        return;
+    }
+
+    // 种子文件：交给 BT 引擎边下边播。
+    if (TorrentEngine::looksLikeTorrent(path)) {
+        playTorrent(path);
+        return;
+    }
+
     if (PlaylistManager::isNetworkUrl(path)) {
+        logPlaylistDebug(QStringLiteral("openPath(network) addFile path=%1").arg(path));
         const int index = m_playlistModel.addFile(path.trimmed());
         if (index < 0) {
             showToast(QStringLiteral("无法打开网络地址"));
@@ -738,6 +1088,7 @@ void MainWindow::openPath(const QString& path)
         return;
     }
 
+    logPlaylistDebug(QStringLiteral("openPath(local) addFile path=%1").arg(info.absoluteFilePath()));
     const int index = m_playlistModel.addFile(info.absoluteFilePath());
     if (index < 0) {
         showToast(QStringLiteral("无法添加到播放列表"));
@@ -809,8 +1160,11 @@ void MainWindow::onClipboardChanged()
 
     m_lastClipboardUrl = text;
     m_pendingClipboardUrl = text;
+    const bool magnet = text.trimmed().startsWith(QStringLiteral("magnet:"),
+                                                  Qt::CaseInsensitive);
     const QString site = UrlResolver::siteName(text);
-    const QString message = site.isEmpty()
+    const QString message = magnet ? QStringLiteral("检测到磁力链接，是否播放？")
+                            : site.isEmpty()
                                 ? QStringLiteral("检测到视频链接，是否播放？")
                                 : QStringLiteral("检测到 %1 链接，是否播放？").arg(site);
     m_toast->showAction(message, QStringLiteral("播放"), 9000);
@@ -819,6 +1173,12 @@ void MainWindow::onClipboardChanged()
 
 void MainWindow::handleUrl(const QString& text)
 {
+    // 磁力链接 / 种子文件：直接边下边播。
+    if (TorrentEngine::looksLikeTorrent(text)) {
+        playTorrent(text);
+        return;
+    }
+
     const QString normalized = UrlResolver::normalizedUrl(text);
     if (normalized.isEmpty()) {
         showToast(QStringLiteral("无法识别的链接"));
@@ -852,6 +1212,12 @@ void MainWindow::handleUrl(const QString& text)
 
 void MainWindow::addUrl(const QString& text)
 {
+    // 种子同样直接开播（种子里的文件不适合当列表条目）。
+    if (TorrentEngine::looksLikeTorrent(text)) {
+        playTorrent(text);
+        return;
+    }
+
     const QString normalized = UrlResolver::normalizedUrl(text);
     if (normalized.isEmpty()) {
         showToast(QStringLiteral("无法识别的链接"));
@@ -904,42 +1270,120 @@ void MainWindow::requestSiteEpisodes(const QString& pageUrl, SiteIntent intent)
 void MainWindow::handleSiteEpisodes(const QString& pageUrl, const QString& playlistTitle,
                                     const QList<UrlResolver::Episode>& episodes)
 {
-    if (m_pendingSiteRequestUrl != pageUrl)
+    logPlaylistDebug(QStringLiteral("handleSiteEpisodes url=%1 n=%2 pending=%3 directEpisode=%4")
+                         .arg(pageUrl)
+                         .arg(episodes.size())
+                         .arg(m_pendingSiteRequestUrl)
+                         .arg(m_directEpisodePlay ? 1 : 0));
+    // 直接播放剧集时不做分集入库，避免点一集就在列表里多出一行。
+    if (m_directEpisodePlay) {
+        if (!pageUrl.isEmpty() && !playlistTitle.isEmpty())
+            storeSiteTitle(pageUrl, playlistTitle);
+        return;
+    }
+
+    // 解析器常把地址规范化（例如去掉 tvid），比对时忽略查询参数。
+    auto pageKey = [](QString url) {
+        const int query = url.indexOf(QLatin1Char('?'));
+        if (query > 0)
+            url.truncate(query);
+        return url;
+    };
+    const QString requestUrl = m_pendingSiteRequestUrl;
+    if (requestUrl.isEmpty() || pageKey(requestUrl) != pageKey(pageUrl))
         return;
     const SiteIntent intent = m_siteIntent;
     m_pendingSiteRequestUrl.clear();
+    // 列表里保存的原始地址（可能带 tvid），剧集组以它为 key。
+    const QString rowUrl = requestUrl;
+
+    // 双击展开：只要剧集，不改变播放状态。
+    if (intent == SiteIntent::Expand) {
+        if (episodes.size() > 1) {
+            m_playlistPanel->setEpisodeGroup(rowUrl, episodes);
+            if (!playlistTitle.isEmpty())
+                storeSiteTitle(rowUrl, playlistTitle);
+            showToast(QStringLiteral("已展开全部 %1 集").arg(episodes.size()));
+            return;
+        }
+        // 没有更多剧集（单集 / 取不到列表）：双击就当作播放，直接开这一条原视频。
+        const UrlResolver::Episode episode =
+            episodes.isEmpty() ? UrlResolver::Episode{QString(), pageUrl, 1} : episodes.first();
+        const QString target = episode.url.isEmpty() ? pageUrl : episode.url;
+        int index = m_playlistModel.files().indexOf(target);
+        if (index < 0)
+            index = m_playlistModel.files().indexOf(rowUrl);
+        if (index < 0)
+            index = m_playlistModel.files().indexOf(pageUrl);
+        if (index >= 0)
+            m_pendingPlayIndex = index;
+        if (!episode.title.isEmpty())
+            storeSiteTitle(target, episode.title);
+        logPlaylistDebug(QStringLiteral("handleSiteEpisodes(expand,no-extra) -> play index=%1 target=%2")
+                             .arg(index)
+                             .arg(target));
+        showToast(QStringLiteral("没有更多剧集，直接播放"));
+        resolveAndPlaySite(target, episode.title);
+        return;
+    }
 
     // 探测失败或只有一集：退回原来的单集解析流程，不额外打扰用户。
     if (episodes.size() <= 1) {
         const UrlResolver::Episode episode =
             episodes.isEmpty() ? UrlResolver::Episode{QString(), pageUrl, 1} : episodes.first();
         const QString target = episode.url.isEmpty() ? pageUrl : episode.url;
-        if (intent == SiteIntent::Add)
+        if (intent == SiteIntent::Add) {
             addSiteUrlToPlaylist(target, episode.title);
-        else
-            resolveAndPlaySite(target, episode.title);
+            return;
+        }
+        // 从播放列表点进来的：解析结果（可能是本地 m3u8 缓存）只用来播放，
+        // 不要再 addFile 成新条目，当前高亮的仍是用户点的那一行。
+        int index = m_playlistModel.files().indexOf(target);
+        if (index < 0)
+            index = m_playlistModel.files().indexOf(rowUrl);
+        if (index < 0)
+            index = m_playlistModel.files().indexOf(pageUrl);
+        if (index >= 0) {
+            m_pendingPlayIndex = index;
+            if (!episode.title.isEmpty())
+                storeSiteTitle(target, episode.title);
+            logPlaylistDebug(QStringLiteral("handleSiteEpisodes -> playInPlace index=%1 target=%2")
+                                 .arg(index)
+                                 .arg(target));
+        }
+        resolveAndPlaySite(target, episode.title);
         return;
     }
 
-    const QString site = UrlResolver::siteName(pageUrl);
     QString title = playlistTitle;
     if (title.isEmpty())
-        title = site.isEmpty() ? QStringLiteral("分集列表") : site;
-    EpisodeDialog dialog(title, episodes, this);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
+        title = UrlResolver::siteName(pageUrl) + QStringLiteral(" 剧集");
 
-    if (dialog.addAllRequested()) {
-        addSiteEpisodesToPlaylist(episodes);
+    // 打开 / 粘贴一个剧集链接就是要看：挂上分集组后立刻播对应的一集，
+    // 地址对不上（例如粘贴的是专辑页）就播第一集，避免只展开列表什么都不播。
+    auto startPlayback = [this, &episodes, &rowUrl] {
+        int position = episodeIndexFor(episodes, rowUrl);
+        if (position < 0)
+            position = 0;
+        const UrlResolver::Episode& episode = episodes.at(position);
+        if (!episode.title.isEmpty())
+            storeSiteTitle(episode.url, episode.title);
+        playSiteEpisode(episode);
+    };
+
+    // 这一行已经在播放列表里：只挂「全集」剧集组，不再添加新条目。
+    const int existing = m_playlistModel.files().indexOf(rowUrl);
+    if (existing >= 0) {
+        m_playlistPanel->setEpisodeGroup(rowUrl, episodes);
+        if (!playlistTitle.isEmpty())
+            storeSiteTitle(rowUrl, playlistTitle);
+        startPlayback();
         return;
     }
-    const UrlResolver::Episode picked = dialog.selectedEpisode();
-    if (picked.url.isEmpty())
-        return;
-    if (intent == SiteIntent::Add)
-        addSiteUrlToPlaylist(picked.url, picked.title);
-    else
-        playSiteEpisode(picked);
+
+    addSiteEpisodeGroup(pageUrl, title, episodes);
+    showToast(QStringLiteral("已展开 %1 集").arg(episodes.size()));
+    startPlayback();
 }
 
 void MainWindow::resolveAndPlaySite(const QString& pageUrl, const QString& title)
@@ -967,6 +1411,7 @@ void MainWindow::addSiteUrlToPlaylist(const QString& pageUrl, const QString& tit
         showToast(QStringLiteral("无法添加该视频地址"));
         return;
     }
+    logPlaylistDebug(QStringLiteral("addSiteUrlToPlaylist url=%1").arg(pageUrl));
     updatePlaylistUi();
 
     const QString knownTitle = m_urlTitles.value(pageUrl);
@@ -981,23 +1426,23 @@ void MainWindow::addSiteUrlToPlaylist(const QString& pageUrl, const QString& tit
                   .arg(UrlResolver::siteName(pageUrl)));
 }
 
-void MainWindow::addSiteEpisodesToPlaylist(const QList<UrlResolver::Episode>& episodes)
+void MainWindow::addSiteEpisodeGroup(const QString& pageUrl, const QString& title,
+                                     const QList<UrlResolver::Episode>& episodes)
 {
-    int added = 0;
-    for (const UrlResolver::Episode& episode : episodes) {
-        if (episode.url.isEmpty() || m_playlistModel.files().contains(episode.url))
-            continue;
-        if (m_playlistModel.addFile(episode.url) < 0)
-            continue;
-        if (!episode.title.isEmpty())
-            storeSiteTitle(episode.url, episode.title);
-        ++added;
+    if (pageUrl.isEmpty() || episodes.isEmpty())
+        return;
+    const int index = m_playlistModel.addFile(pageUrl);
+    logPlaylistDebug(QStringLiteral("addSiteEpisodeGroup url=%1 index=%2")
+                         .arg(pageUrl)
+                         .arg(index));
+    if (index < 0) {
+        showToast(QStringLiteral("无法将剧集添加到播放列表"));
+        return;
     }
+    if (!title.isEmpty())
+        storeSiteTitle(pageUrl, title);
     updatePlaylistUi();
-    if (added > 0)
-        showToast(QStringLiteral("已添加 %1 集到播放列表").arg(added));
-    else
-        showToast(QStringLiteral("这些分集已在播放列表中"));
+    m_playlistPanel->setEpisodeGroup(pageUrl, episodes);
 }
 
 void MainWindow::playSiteEpisode(const UrlResolver::Episode& episode)
@@ -1007,17 +1452,167 @@ void MainWindow::playSiteEpisode(const UrlResolver::Episode& episode)
     if (!episode.title.isEmpty())
         storeSiteTitle(episode.url, episode.title);
 
-    QStringList files = m_playlistModel.files();
-    int index = files.indexOf(episode.url);
-    if (index < 0) {
-        index = m_playlistModel.addFile(episode.url);
-        if (index < 0) {
-            resolveAndPlaySite(episode.url, episode.title);
-            return;
-        }
-        updatePlaylistUi();
+    // 已经在播放列表里的（之前添加过），直接播放那条记录，不重复添加。
+    const int index = m_playlistModel.files().indexOf(episode.url);
+    logPlaylistDebug(QStringLiteral("playSiteEpisode url=%1 inList=%2")
+                         .arg(episode.url)
+                         .arg(index));
+    if (index >= 0) {
+        m_directEpisodeUrl.clear();
+        m_directSitePlayUrl = episode.url;
+        playIndex(index);
+        return;
     }
-    playIndex(index);
+    // 不在列表里：直接解析播放，不往播放列表里新增条目。
+    playDirectEpisode(episode.url, episode.title);
+}
+
+// 当前正在播放的剧集页地址：直接播放的用 m_directEpisodeUrl，
+// 从播放列表里播的分集组条目则用该行地址（分组行的地址本身就是某一集）。
+QString MainWindow::currentEpisodePage() const
+{
+    if (!m_directEpisodeUrl.isEmpty())
+        return m_directEpisodeUrl;
+    const QString current = m_playlistModel.currentFile();
+    if (!current.isEmpty() && m_playlistPanel->hasEpisodeGroup(current))
+        return current;
+    return QString();
+}
+
+// 按剧集顺序切集：只在当前所属分集组内部移动，走到头就停在边界。
+MainWindow::EpisodeStep MainWindow::playAdjacentEpisode(bool forward)
+{
+    const QString page = currentEpisodePage();
+    if (page.isEmpty())
+        return EpisodeStep::NotInGroup;
+    const QList<UrlResolver::Episode> episodes =
+        m_playlistPanel->episodeGroupContaining(page);
+    if (episodes.size() < 2)
+        return EpisodeStep::NotInGroup;
+
+    const int position = episodeIndexFor(episodes, page);
+    if (position < 0)
+        return EpisodeStep::NotInGroup;
+    const int target = forward ? position + 1 : position - 1;
+    if (target < 0 || target >= episodes.size())
+        return EpisodeStep::AtBoundary;
+
+    const UrlResolver::Episode& episode = episodes.at(target);
+    logPlaylistDebug(QStringLiteral("playAdjacentEpisode %1 from=%2 to=%3")
+                         .arg(forward ? QStringLiteral("next") : QStringLiteral("prev"),
+                              page, episode.url));
+    if (!episode.title.isEmpty())
+        showToast(QStringLiteral("继续播放：%1").arg(episode.title));
+    playSiteEpisode(episode);
+    return EpisodeStep::Moved;
+}
+
+void MainWindow::playDirectEpisode(const QString& pageUrl, const QString& title)
+{
+    if (pageUrl.isEmpty() || !m_urlResolver)
+        return;
+
+    m_directEpisodeUrl = pageUrl;
+    m_directEpisodeTitle = title;
+    m_directEpisodePlay = true;
+    m_pendingPlayIndex = -1;
+    m_pendingSiteRequestUrl.clear();
+    m_pendingMediaTitle = title;
+    logPlaylistDebug(QStringLiteral("playDirectEpisode url=%1").arg(pageUrl));
+    // 解析期间就先点亮对应的剧集行，用户能立刻看出点的是哪一集。
+    m_playlistPanel->setPlayingIndex(-1);
+    m_playlistPanel->setPlayingEpisode(pageUrl);
+
+    if (m_engine.hasMedia()) {
+        saveProgress();
+        m_engine.stop();
+    }
+
+    QString displayTitle = title.trimmed();
+    if (displayTitle.isEmpty())
+        displayTitle = m_urlTitles.value(UrlResolver::sitePageUrl(pageUrl));
+    if (displayTitle.isEmpty())
+        displayTitle = QStringLiteral("%1 视频").arg(UrlResolver::siteName(pageUrl));
+
+    m_emptyState->hide();
+    m_video->clearFrame();
+    m_subtitleOverlay->setTime(0.0);
+    m_titleBar->setTitle(displayTitle);
+    setWindowTitle(QStringLiteral("%1 — MatrixPlayer").arg(displayTitle));
+    if (m_controlBar)
+        m_controlBar->setQuality(qualityLabel(m_videoQuality), true);
+    showControls();
+    showToast(QStringLiteral("正在解析 %1…").arg(displayTitle));
+
+    m_urlResolver->setMaxHeight(m_videoQuality);
+    m_urlResolver->fetchPage(pageUrl);
+}
+
+void MainWindow::playDirectResolved(const QString& path)
+{
+    if (path.isEmpty())
+        return;
+    logPlaylistDebug(QStringLiteral("playDirectResolved path=%1").arg(path));
+
+    // 不进播放列表，所以不设置列表 currentIndex；播完也不跳到列表下一集。
+    m_directPlayback = true;
+    m_pendingPlayIndex = -1;
+    m_pendingResume = false;
+    m_pendingResumeMs = 0;
+    m_switchingQuality = false;
+
+    QString displayTitle = m_pendingMediaTitle.trimmed();
+    if (displayTitle.isEmpty())
+        displayTitle = m_directEpisodeTitle.trimmed();
+    if (displayTitle.isEmpty())
+        displayTitle = m_urlTitles.value(UrlResolver::sitePageUrl(m_directEpisodeUrl));
+    if (displayTitle.isEmpty())
+        displayTitle = QStringLiteral("视频");
+    m_pendingMediaTitle = displayTitle;
+
+    const bool network = PlaylistManager::isNetworkUrl(path);
+    m_emptyState->hide();
+    m_video->clearFrame();
+    m_subtitleOverlay->setTime(0.0);
+    m_titleBar->setTitle(displayTitle);
+    setWindowTitle(QStringLiteral("%1 — MatrixPlayer").arg(displayTitle));
+    if (m_controlBar)
+        m_controlBar->setQuality(qualityLabel(m_videoQuality), !m_directEpisodeUrl.isEmpty());
+
+    // 边下边播的容器没有总时长，用解析阶段拿到的时长补上。
+    if (m_pendingDurationMs > 0) {
+        m_engine.setDurationHint(m_pendingDurationMs);
+        m_pendingDurationMs = 0;
+    }
+
+    Demuxer::setHttpProxy(network && m_urlResolver ? m_urlResolver->mediaProxy()
+                                                   : QString());
+
+    // 网络 HLS 的 avformat_open_input() 是同步阻塞：腾讯的清单和分片在慢速 CDN 上
+    // 要几十秒才凑够探测数据，期间界面完全没反应，看起来就是“点了不播”。
+    // 打开前先把标题切成“正在加载”，并强制刷一次界面，让用户知道在读流。
+    const bool slowNetwork = network && isHlsPlaylistPath(path);
+    if (slowNetwork) {
+        m_titleBar->setTitle(QStringLiteral("正在打开 %1…").arg(displayTitle));
+        m_controlBar->setPlaying(false);
+        showToast(QStringLiteral("正在读取视频流，网络较慢时可能要等一会儿"));
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    }
+
+    if (!m_engine.open(path, 0)) {
+        m_directPlayback = false;
+        m_directEpisodeUrl.clear();
+        m_emptyState->show();
+        m_emptyState->raise();
+        m_titleBar->setTitle(displayTitle);
+        return;
+    }
+    m_titleBar->setTitle(displayTitle);
+    m_playlistPanel->setPlayingIndex(-1);
+    m_playlistPanel->setPlayingEpisode(m_directEpisodeUrl);
+    updatePlaylistUi();
+    showControls();
+    restartHideTimer();
 }
 
 void MainWindow::openUrlDialog(bool addOnly)
@@ -1028,7 +1623,7 @@ void MainWindow::openUrlDialog(bool addOnly)
     dialog.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     dialog.setAttribute(Qt::WA_TranslucentBackground, false);
     dialog.setAttribute(Qt::WA_OpaquePaintEvent, true);
-    dialog.setFixedSize(520, 248);
+    dialog.setFixedSize(520, 276);
     dialog.setStyleSheet(QStringLiteral(
         "QDialog { background: #161922; border: 1px solid #2C3242; }"
         "QLabel { color: #C9D0E0; }"
@@ -1059,9 +1654,11 @@ void MainWindow::openUrlDialog(bool addOnly)
     auto* hint = new QLabel(
         addOnly
             ? QStringLiteral("支持公开直链（mp4 / flv / ts 等）、公开 HLS，以及 YouTube、B 站、\n"
-                             "爱奇艺、腾讯视频、优酷的视频页；分集内容会先弹出分集列表。")
+                             "爱奇艺、腾讯视频、优酷的视频页；分集内容会先弹出分集列表。\n"
+                             "也可以直接粘贴磁力链接（magnet:?xt=…）或 .torrent 种子。")
             : QStringLiteral("支持公开直链（mp4 / flv / ts 等）、公开 HLS，以及 YouTube、B 站、\n"
-                             "爱奇艺、腾讯视频、优酷的视频页；需登录、会员或加密的内容请在原平台观看。"),
+                             "爱奇艺、腾讯视频、优酷的视频页；磁力链接与种子可直接播放。\n"
+                             "需登录、会员或加密的内容请在原平台观看。"),
         &dialog);
     hint->setWordWrap(true);
     hint->setStyleSheet(QStringLiteral("color: #7E869B; font-size: 12px;"));
@@ -1069,9 +1666,10 @@ void MainWindow::openUrlDialog(bool addOnly)
 
     auto* edit = new QLineEdit(&dialog);
     edit->setPlaceholderText(QStringLiteral(
-        "https://example.com/video.mp4、.m3u8 或视频网站播放页链接"));
+        "https://example.com/video.mp4、.m3u8、视频网站播放页或 magnet:?xt=…"));
     QString prefill = QApplication::clipboard()->text().trimmed();
-    if (UrlResolver::classify(prefill) == UrlResolver::Kind::Invalid)
+    if (UrlResolver::classify(prefill) == UrlResolver::Kind::Invalid &&
+        !TorrentEngine::looksLikeTorrent(prefill))
         prefill.clear();
     edit->setText(prefill);
     edit->selectAll();
@@ -1290,13 +1888,34 @@ void MainWindow::playIndex(int index)
     if (index < 0 || index >= m_playlistModel.count())
         return;
 
+    const QString path = m_playlistModel.fileAt(index);
+    // 换片了：还在跑的种子下载没必要继续占带宽。
+    if (m_torrent)
+        m_torrent->stop();
+    logPlaylistDebug(QStringLiteral("playIndex index=%1 path=%2").arg(index).arg(path));
+    m_directPlayback = false;
+    // 从列表播放时，之前的「直接播放剧集」状态失效。
+    m_directEpisodeUrl.clear();
+    m_directEpisodeTitle.clear();
+    m_playlistPanel->setPlayingEpisode(QString());
+    if (m_siteIntent == SiteIntent::Play && !m_pendingSiteRequestUrl.isEmpty() &&
+        m_pendingSiteRequestUrl != path) {
+        m_pendingSiteRequestUrl.clear();
+    }
+
     // 只有“切换清晰度”触发的重新打开才沿用旧的播放位置。
     const bool qualitySwitch = m_switchingQuality;
     m_switchingQuality = false;
     if (!qualitySwitch)
         m_qualitySeekMs = -1;
 
-    const QString path = m_playlistModel.fileAt(index);
+    const bool directEpisode = m_directSitePlayUrl == path;
+    m_directSitePlayUrl.clear();
+    if (!directEpisode && UrlResolver::isSupportedSiteUrl(path) &&
+        !m_playlistPanel->hasEpisodeGroup(path)) {
+        requestSiteEpisodes(path, SiteIntent::Play);
+        return;
+    }
     if (UrlResolver::isSupportedSiteUrl(path)) {
         // 播放列表里保存站点原链接，播放前才解析成可播放的地址。
         if (m_engine.hasMedia()) {
@@ -1344,6 +1963,8 @@ void MainWindow::playResolved(int index, const QString& path)
     if (!localPipe) {
         m_streamingPlayback = false;
         m_streamCachePath.clear();
+        m_streamCachePageUrl.clear();
+        m_pendingStreamSeekMs = -1;
         m_pendingDurationMs = 0;
         if (m_urlResolver)
             m_urlResolver->stopStream();
@@ -1355,11 +1976,14 @@ void MainWindow::playResolved(int index, const QString& path)
     m_pendingResume = !network && m_pendingResumeMs > 0;
 
     QFileInfo localInfo(path);
-    const QString title = network
-                              ? (QFileInfo(QUrl(path).path()).fileName().isEmpty()
-                                     ? QUrl(path).host()
-                                     : QFileInfo(QUrl(path).path()).fileName())
-                              : localInfo.fileName();
+    // 站点解析出的本地清单/缓存文件名没有意义（如 iqiyi_xxx.m3u8），优先用解析到的标题。
+    QString title = m_pendingMediaTitle.trimmed();
+    if (title.isEmpty()) {
+        title = network ? (QFileInfo(QUrl(path).path()).fileName().isEmpty()
+                               ? QUrl(path).host()
+                               : QFileInfo(QUrl(path).path()).fileName())
+                        : localInfo.fileName();
+    }
 
     m_emptyState->hide();
     m_video->clearFrame();
@@ -1375,7 +1999,13 @@ void MainWindow::playResolved(int index, const QString& path)
         m_pendingDurationMs = 0;
     }
 
+    // 境外站点的地址和解析时的出口 IP 绑定，播放要沿用同一个代理；
+    // 本地文件与本地流地址不需要，直接清掉。
+    Demuxer::setHttpProxy(network && m_urlResolver ? m_urlResolver->mediaProxy()
+                                                   : QString());
+
     if (!m_engine.open(path, 0)) {
+        m_pendingMediaTitle.clear();
         m_emptyState->show();
         m_emptyState->raise();
         return;
@@ -1386,8 +2016,79 @@ void MainWindow::playResolved(int index, const QString& path)
     restartHideTimer();
 }
 
+void MainWindow::playDirect(const QString& path, const QString& title)
+{
+    // HLS 清单等「不进播放列表」的媒体：直接开播，不设置列表 currentIndex，
+    // 播完也不要自动跳到列表里的下一集。
+    // 切到别的直链时先把还在跑的种子停掉（种子自己的流地址除外）。
+    if (m_torrent && m_torrent->isActive() && path != m_torrentStreamUrl)
+        m_torrent->stop();
+
+    if (m_engine.hasMedia())
+        saveProgress();
+
+    m_streamingPlayback = false;
+    m_streamCachePath.clear();
+    m_streamCachePageUrl.clear();
+    m_pendingStreamSeekMs = -1;
+    m_pendingDurationMs = 0;
+    m_pendingResume = false;
+    m_pendingResumeMs = 0;
+    m_pendingPlayIndex = -1;
+    m_qualitySeekMs = -1;
+    m_directPlayback = true;
+    m_directEpisodeUrl.clear();
+    m_directEpisodeTitle.clear();
+    m_playlistPanel->setPlayingEpisode(QString());
+    if (m_urlResolver)
+        m_urlResolver->stopStream();
+
+    const bool network = PlaylistManager::isNetworkUrl(path);
+    QString displayTitle = title.trimmed();
+    if (displayTitle.isEmpty()) {
+        displayTitle = network
+                           ? (QFileInfo(QUrl(path).path()).fileName().isEmpty()
+                                  ? QUrl(path).host()
+                                  : QFileInfo(QUrl(path).path()).fileName())
+                           : QFileInfo(path).fileName();
+    }
+    if (displayTitle.isEmpty())
+        displayTitle = QStringLiteral("视频");
+
+    m_pendingMediaTitle = displayTitle;
+    m_emptyState->hide();
+    m_video->clearFrame();
+    m_subtitleOverlay->setTime(0.0);
+    m_titleBar->setTitle(displayTitle);
+    setWindowTitle(QStringLiteral("%1 — MatrixPlayer").arg(displayTitle));
+    if (m_controlBar)
+        m_controlBar->setQuality(qualityLabel(m_videoQuality), false);
+
+    Demuxer::setHttpProxy(network && m_urlResolver ? m_urlResolver->mediaProxy()
+                                                   : QString());
+
+    if (!m_engine.open(path, 0)) {
+        m_directPlayback = false;
+        m_pendingMediaTitle.clear();
+        m_emptyState->show();
+        m_emptyState->raise();
+        return;
+    }
+    m_playlistPanel->setPlayingIndex(-1);
+    showControls();
+    restartHideTimer();
+}
+
 void MainWindow::playNext()
 {
+    // 分集组内优先按剧集顺序走下一集。
+    const EpisodeStep step = playAdjacentEpisode(true);
+    if (step == EpisodeStep::Moved)
+        return;
+    if (step == EpisodeStep::AtBoundary) {
+        showToast(QStringLiteral("已经是最后一集"));
+        return;
+    }
     if (m_playlistModel.count() == 0) {
         showToast(QStringLiteral("播放列表为空"));
         return;
@@ -1397,6 +2098,13 @@ void MainWindow::playNext()
 
 void MainWindow::playPrevious()
 {
+    const EpisodeStep step = playAdjacentEpisode(false);
+    if (step == EpisodeStep::Moved)
+        return;
+    if (step == EpisodeStep::AtBoundary) {
+        showToast(QStringLiteral("已经是第一集"));
+        return;
+    }
     if (m_playlistModel.count() == 0) {
         showToast(QStringLiteral("播放列表为空"));
         return;
@@ -1409,12 +2117,16 @@ void MainWindow::stopPlayback()
     if (!m_engine.hasMedia())
         return;
     saveProgress();
+    if (m_torrent)
+        m_torrent->stop();
     m_pendingResume = false;
     // 主动停止时也要结束后台下载，避免继续占用带宽。
     if (m_urlResolver)
         m_urlResolver->stopStream();
     m_streamingPlayback = false;
     m_streamCachePath.clear();
+    m_streamCachePageUrl.clear();
+    m_pendingStreamSeekMs = -1;
     m_engine.stop();
     m_video->clearFrame();
     m_subtitleOverlay->setTime(0.0);
@@ -1426,11 +2138,169 @@ void MainWindow::stopPlayback()
     m_controlBar->setQuality(qualityLabel(m_videoQuality), false);
     m_qualitySeekMs = -1;
     m_switchingQuality = false;
+    m_directEpisodeUrl.clear();
+    m_directEpisodeTitle.clear();
     m_playlistModel.setCurrentIndex(-1);
     updatePlaylistUi();
     m_emptyState->show();
     m_emptyState->raise();
     showControls();
+}
+
+void MainWindow::downloadCurrentMedia()
+{
+    if (!m_urlResolver)
+        return;
+    if (m_batchDownloadActive || m_urlResolver->isSaving()) {
+        showToast(QStringLiteral("已有下载任务在进行，请等它结束"));
+        return;
+    }
+
+    const int index = m_playlistModel.currentIndex();
+    const QString source = index >= 0 ? m_playlistModel.fileAt(index) : QString();
+    if (source.isEmpty()) {
+        showToast(QStringLiteral("没有正在播放的视频"));
+        return;
+    }
+
+    // 文件名优先用站点原标题，本地文件沿用原名；去掉 Windows 不允许的字符。
+    QString baseName = m_currentMediaTitle;
+    if (baseName.isEmpty())
+        baseName = QFileInfo(source).completeBaseName();
+    static const QRegularExpression invalidChars(QStringLiteral("[\\\\/:*?\"<>|]"));
+    baseName.remove(invalidChars);
+    baseName = baseName.trimmed();
+    if (baseName.isEmpty())
+        baseName = QStringLiteral("video");
+    if (baseName.size() > 80)
+        baseName.truncate(80);
+
+    const bool remote = UrlResolver::isSupportedSiteUrl(source) ||
+                        PlaylistManager::isNetworkUrl(source);
+    // 站点视频合并成 mp4 兼容性最好；直链 / HLS 和本地文件沿用原扩展名。
+    QString suffix = QStringLiteral(".mp4");
+    if (!remote) {
+        const QString localSuffix = QFileInfo(source).suffix();
+        if (!localSuffix.isEmpty())
+            suffix = QLatin1Char('.') + localSuffix;
+    }
+
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    if (dir.isEmpty())
+        dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (dir.isEmpty())
+        dir = QDir::homePath();
+
+    const QString target = QFileDialog::getSaveFileName(
+        this, QStringLiteral("保存视频"), dir + QLatin1Char('/') + baseName + suffix,
+        QStringLiteral("视频文件 (*.mp4 *.mkv);;所有文件 (*.*)"));
+    if (target.isEmpty())
+        return;
+
+    if (!remote) {
+        if (QFileInfo(target).absoluteFilePath() == QFileInfo(source).absoluteFilePath()) {
+            showToast(QStringLiteral("源文件和目标文件是同一个"));
+            return;
+        }
+        if (QFile::exists(target) && !QFile::remove(target)) {
+            showToast(QStringLiteral("无法覆盖目标文件，请换一个位置"));
+            return;
+        }
+        if (!QFile::copy(source, target)) {
+            showToast(QStringLiteral("复制失败，请检查目标目录权限"));
+            return;
+        }
+        m_toast->showMessage(
+            QStringLiteral("已保存到 %1")
+                .arg(QDir::toNativeSeparators(QFileInfo(target).absoluteFilePath())),
+            8000);
+        return;
+    }
+
+    m_toast->showMessage(QStringLiteral("开始下载：%1").arg(QFileInfo(target).fileName()), 4000);
+    m_urlResolver->saveMedia(source, target, m_videoQuality);
+}
+
+void MainWindow::downloadEpisodes(const QList<UrlResolver::Episode>& episodes)
+{
+    if (!m_urlResolver || episodes.isEmpty())
+        return;
+    if (m_batchDownloadActive || m_urlResolver->isSaving()) {
+        showToast(QStringLiteral("已有下载任务在进行，请等它结束"));
+        return;
+    }
+
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    if (dir.isEmpty())
+        dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (dir.isEmpty())
+        dir = QDir::homePath();
+    const QString targetDir =
+        QFileDialog::getExistingDirectory(this, QStringLiteral("选择批量下载目录"), dir);
+    if (targetDir.isEmpty())
+        return;
+
+    m_batchDownloadEpisodes = episodes;
+    m_batchDownloadDirectory = targetDir;
+    m_batchDownloadIndex = 0;
+    m_batchDownloadSuccesses = 0;
+    m_batchDownloadFailures = 0;
+    m_batchDownloadFirstError.clear();
+    m_batchDownloadActive = true;
+    startNextEpisodeDownload();
+}
+
+void MainWindow::startNextEpisodeDownload()
+{
+    if (!m_batchDownloadActive || !m_urlResolver)
+        return;
+    if (m_batchDownloadIndex >= m_batchDownloadEpisodes.size()) {
+        m_batchDownloadActive = false;
+        QString summary = QStringLiteral("批量下载完成：成功 %1 集，失败 %2 集")
+                              .arg(m_batchDownloadSuccesses)
+                              .arg(m_batchDownloadFailures);
+        if (!m_batchDownloadFirstError.isEmpty())
+            summary += QStringLiteral("；首个失败：%1").arg(m_batchDownloadFirstError);
+        m_toast->showMessage(summary, 8000);
+        m_toast->raise();
+        m_batchDownloadEpisodes.clear();
+        m_batchDownloadDirectory.clear();
+        m_batchDownloadFirstError.clear();
+        return;
+    }
+
+    const UrlResolver::Episode& episode =
+        m_batchDownloadEpisodes.at(m_batchDownloadIndex);
+    QString baseName = episode.title.trimmed();
+    if (baseName.isEmpty())
+        baseName = QStringLiteral("第 %1 集").arg(episode.number, 2, 10, QLatin1Char('0'));
+    static const QRegularExpression invalidChars(QStringLiteral("[\\\\/:*?\"<>|]"));
+    baseName.remove(invalidChars);
+    baseName = baseName.trimmed();
+    if (baseName.size() > 80)
+        baseName.truncate(80);
+    if (baseName.isEmpty())
+        baseName = QStringLiteral("video");
+    if (episode.number > 0)
+        baseName = QStringLiteral("%1 - %2")
+                       .arg(episode.number, 2, 10, QLatin1Char('0'))
+                       .arg(baseName);
+
+    QString target = QDir(m_batchDownloadDirectory).filePath(baseName + QStringLiteral(".mp4"));
+    int duplicate = 2;
+    while (QFileInfo::exists(target)) {
+        target = QDir(m_batchDownloadDirectory)
+                     .filePath(baseName + QStringLiteral(" (%1).mp4").arg(duplicate++));
+    }
+
+    m_toast->showMessage(
+        QStringLiteral("正在批量下载 %1/%2：%3")
+            .arg(m_batchDownloadIndex + 1)
+            .arg(m_batchDownloadEpisodes.size())
+            .arg(QFileInfo(target).fileName()),
+        15000);
+    m_toast->raise();
+    m_urlResolver->saveMedia(episode.url, target, m_videoQuality);
 }
 
 void MainWindow::togglePlayPause()
@@ -1444,9 +2314,24 @@ void MainWindow::togglePlayPause()
 
 void MainWindow::seekRelative(qint64 deltaMs)
 {
-    if (!m_engine.hasMedia() || !m_engine.isSeekable())
+    if (!m_engine.hasMedia())
         return;
     const qint64 target = std::max<qint64>(0, m_engine.positionMs() + deltaMs);
+    if (m_streamingPlayback) {
+        m_pendingStreamSeekMs = target;
+        if (m_streamCachePath.isEmpty()) {
+            showToast(QStringLiteral("正在缓冲，完成后自动跳到 %1")
+                          .arg(FFmpegUtils::formatTime(target)));
+            m_controlBar->setTime(m_engine.positionMs(), m_engine.durationMs());
+        } else {
+            switchToStreamCache(target);
+            m_pendingStreamSeekMs = -1;
+        }
+        showControls();
+        return;
+    }
+    if (!m_engine.isSeekable())
+        return;
     m_engine.seek(target);
     showControls();
 }
@@ -1470,9 +2355,14 @@ void MainWindow::switchToStreamCache(qint64 positionMs)
 
     const int index = m_playlistModel.currentIndex();
     if (!m_engine.open(path, positionMs)) {
+        // 打开失败要保持边下边播状态，否则缓存路径丢了就再也没法拖到目标位置。
+        m_streamingPlayback = true;
+        m_streamCachePath = path;
+        m_pendingStreamSeekMs = -1;
         showToast(QStringLiteral("切换到本地缓存失败，仍使用边下边播"));
         return;
     }
+    m_streamCachePageUrl.clear();
     m_playlistPanel->setPlayingIndex(index);
     if (!wasPlaying)
         m_engine.pause();
@@ -1685,9 +2575,27 @@ void MainWindow::updateSubtitleUi()
 
 void MainWindow::updatePlaylistUi()
 {
-    const int current = m_playlistModel.currentIndex();
-    const int playing = m_engine.hasMedia() ? current : -1;
-    m_playlistPanel->setFiles(m_playlistModel.files(), current, playing, m_urlTitles);
+    // 直接播放（HLS 清单 / 站点剧集）不在播放列表里，不能拿列表的 currentIndex 当高亮，
+    // 否则会点亮一个跟当前画面对不上的旧条目。
+    const bool direct = m_directPlayback || !m_directEpisodeUrl.isEmpty();
+    const int current = direct ? -1 : m_playlistModel.currentIndex();
+    const int playing = (m_engine.hasMedia() && !direct) ? current : -1;
+
+    // 标题按站点的规范化地址存（去掉 tvid 等参数），而列表条目里存的是原始地址。
+    // 这里补一份「条目地址 → 标题」的映射，否则查不到标题的行会退化成显示一条网址。
+    QHash<QString, QString> titles;
+    const QStringList files = m_playlistModel.files();
+    titles.reserve(files.size());
+    for (const QString& file : files) {
+        QString title = m_urlTitles.value(file);
+        if (title.isEmpty())
+            title = m_urlTitles.value(UrlResolver::sitePageUrl(file));
+        if (!title.isEmpty())
+            titles.insert(file, title);
+    }
+
+    m_playlistPanel->setFiles(files, current, playing, titles);
+    m_playlistPanel->setPlayingEpisode(m_directEpisodeUrl);
 }
 
 void MainWindow::updateOverlayTime()
@@ -1750,6 +2658,19 @@ void MainWindow::setPlaylistVisible(bool visible)
     updatePlaylistHandle();
 }
 
+int MainWindow::clampPlaylistWidth(int width) const
+{
+    const int available = m_body ? m_body->width() : width + PlaylistWidthSafetyMargin;
+    const int maxWidth =
+        std::max(PlaylistMinWidth, available - PlaylistWidthSafetyMargin);
+    return qBound(PlaylistMinWidth, width, maxWidth);
+}
+
+void MainWindow::finishPlaylistResize()
+{
+    QSettings().setValue(QStringLiteral("ui/playlistWidth"), m_playlistPreferredWidth);
+}
+
 void MainWindow::setPlaylistCollapsed(bool collapsed, bool animate)
 {
     m_playlistCollapsed = collapsed;
@@ -1758,8 +2679,8 @@ void MainWindow::setPlaylistCollapsed(bool collapsed, bool animate)
     m_handleHoverShown = false;
     QSettings().setValue(QStringLiteral("ui/playlistCollapsed"), collapsed);
 
-    // 折叠后播放列表不占宽度，视频与控制栏铺满。
-    const int target = collapsed ? 0 : PlaylistWidth;
+    // 折叠后播放列表不占宽度，视频与控制栏铺满；展开时回到用户拖出来的宽度。
+    const int target = collapsed ? 0 : m_playlistPreferredWidth;
     if (m_playlistAnim) {
         m_playlistAnim->stop();
         m_playlistAnim->deleteLater();
@@ -1979,6 +2900,8 @@ QString MainWindow::qualityLabel(int quality) const
 
 bool MainWindow::currentSiteSupportsQuality() const
 {
+    if (!m_directEpisodeUrl.isEmpty())
+        return UrlResolver::isSupportedSiteUrl(m_directEpisodeUrl);
     return UrlResolver::isSupportedSiteUrl(m_playlistModel.currentFile());
 }
 
@@ -2036,6 +2959,18 @@ void MainWindow::applyQuality(int quality)
     }
     if (!m_engine.hasMedia()) {
         showToast(QStringLiteral("已选择 %1，播放时生效").arg(qualityLabel(quality)));
+        return;
+    }
+
+    // 直接播放的剧集不在列表里，重新解析同一个地址即可换清晰度。
+    if (!m_directEpisodeUrl.isEmpty()) {
+        const QString pageUrl = m_directEpisodeUrl;
+        const QString title = m_currentMediaTitle;
+        m_qualitySeekMs = std::max<qint64>(0, m_engine.positionMs());
+        m_qualityAutoplay = m_engine.state() == PlayerEngine::State::Playing;
+        m_switchingQuality = true;
+        showToast(QStringLiteral("正在切换到 %1…").arg(qualityLabel(quality)));
+        playDirectEpisode(pageUrl, title);
         return;
     }
 
@@ -2170,8 +3105,16 @@ void MainWindow::showPlaylistItemMenu(int index, const QPoint& globalPos)
     m_hideTimer->stop();
     QMenu menu(this);
     if (index >= 0) {
+        const QString itemPath = m_playlistModel.fileAt(index);
         auto* play = menu.addAction(QStringLiteral("播放"));
         connect(play, &QAction::triggered, this, [this, index] { playIndex(index); });
+
+        if (m_playlistPanel->hasEpisodeGroup(itemPath)) {
+            auto* toggleEpisodes = menu.addAction(QStringLiteral("展开 / 收起剧集"));
+            connect(toggleEpisodes, &QAction::triggered, this, [this, itemPath] {
+                m_playlistPanel->toggleEpisodeGroup(itemPath);
+            });
+        }
 
         auto* remove = menu.addAction(QStringLiteral("从列表移除"));
         connect(remove, &QAction::triggered, this, [this, index] {
@@ -2187,6 +3130,26 @@ void MainWindow::showPlaylistItemMenu(int index, const QPoint& globalPos)
             if (!file.isEmpty())
                 QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath()));
         });
+        auto* downloadItem = menu.addAction(QStringLiteral("下载本视频…"));
+        connect(downloadItem, &QAction::triggered, this, [this, index] {
+            if (index != m_playlistModel.currentIndex()) {
+                showToast(QStringLiteral("先播放这一项再下载"));
+                return;
+            }
+            downloadCurrentMedia();
+        });
+        menu.addSeparator();
+    }
+    if (m_playlistPanel->hasEpisodeGroups()) {
+        const bool anyCollapsed = m_playlistPanel->isAnyEpisodeGroupCollapsed();
+        auto* expandAll = menu.addAction(QStringLiteral("展开全部剧集"));
+        connect(expandAll, &QAction::triggered, this,
+                [this] { m_playlistPanel->expandAllEpisodeGroups(); });
+        auto* collapseAll = menu.addAction(QStringLiteral("收起全部剧集"));
+        connect(collapseAll, &QAction::triggered, this,
+                [this] { m_playlistPanel->collapseAllEpisodeGroups(); });
+        expandAll->setEnabled(anyCollapsed);
+        collapseAll->setEnabled(!anyCollapsed);
         menu.addSeparator();
     }
     auto* addFolder = menu.addAction(QStringLiteral("添加文件夹…"));
@@ -2233,6 +3196,9 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
 
         auto* screenshot = menu.addAction(QStringLiteral("截取当前画面"));
         connect(screenshot, &QAction::triggered, this, &MainWindow::takeScreenshot);
+        auto* download = menu.addAction(QStringLiteral("下载本视频…"));
+        download->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
+        connect(download, &QAction::triggered, this, &MainWindow::downloadCurrentMedia);
         auto* settings = menu.addAction(QStringLiteral("画面调节…"));
         connect(settings, &QAction::triggered, this, &MainWindow::showSettingsPanel);
         if (WallpaperMode::isSupported()) {
@@ -2322,6 +3288,28 @@ void MainWindow::handlePlaybackFinished()
 
     QSettings().remove(progressKey(m_engine.mediaPath()));
 
+    // 直接播放（m3u8 等不进列表的媒体）播完就停在最后一帧，不跳列表下一集。
+    if (m_directPlayback) {
+        // 直接播放的剧集不算「列表项」，但同一分集组里还有下一集就接着按顺序放。
+        if (!m_directEpisodeUrl.isEmpty() &&
+            m_playlistModel.loopMode() == PlaylistManager::LoopMode::SingleLoop) {
+            m_engine.seek(0);
+            m_engine.play();
+            return;
+        }
+        if (playAdjacentEpisode(true) == EpisodeStep::Moved)
+            return;
+        const QImage lastFrame = m_engine.currentFrame();
+        const double lastAspect = m_engine.currentAspect();
+        stopPlayback();
+        if (!lastFrame.isNull()) {
+            m_emptyState->hide();
+            m_video->setFrame(lastFrame, lastAspect);
+        }
+        showToast(QStringLiteral("播放结束"));
+        return;
+    }
+
     const int current = m_playlistModel.currentIndex();
     const int next = m_playlistModel.nextIndex(true);
 
@@ -2330,6 +3318,9 @@ void MainWindow::handlePlaybackFinished()
         m_engine.play();
         return;
     }
+    // 正在播的是分集组里的一集：先按剧集顺序推进，最后一集再回到播放列表。
+    if (playAdjacentEpisode(true) == EpisodeStep::Moved)
+        return;
     if (next >= 0) {
         if (next == current) {
             m_engine.seek(0);
@@ -2439,10 +3430,15 @@ void MainWindow::positionOverlays()
     if (!m_body)
         return;
     const QRect area = m_body->rect();
+    const bool playlistShown =
+        m_playlistVisible && !m_playlistCollapsed && !isFullscreenState();
+    // 窗口变窄时按可用空间收敛面板宽度，避免把视频区挤没。
+    const int playlistWidth = playlistShown ? clampPlaylistWidth(m_playlistWidth)
+                                            : m_playlistWidth;
     // 覆盖式布局：视频区域铺满到窗口底部，控制栏透明浮在视频之上。
     QRect videoArea(0, 0, area.width(), area.height());
     if (m_playlistVisible && !isFullscreenState())
-        videoArea.setWidth(area.width() - m_playlistWidth);
+        videoArea.setWidth(area.width() - playlistWidth);
 
     m_video->setGeometry(videoArea);
     m_emptyState->setGeometry(videoArea);
@@ -2450,25 +3446,31 @@ void MainWindow::positionOverlays()
     // 提示条跟随视频区域居中，播放列表展开时不会偏到窗口右侧。
     m_toast->setAnchorRect(QRect(0, 0, videoArea.width(), area.height()));
 
-    m_playlistPanel->setVisible(m_playlistVisible && !m_playlistCollapsed
-                                && !isFullscreenState());
-    if (m_playlistVisible && !m_playlistCollapsed && !isFullscreenState()) {
-        m_playlistPanel->setGeometry(area.width() - m_playlistWidth, 0, m_playlistWidth,
+    m_playlistPanel->setVisible(playlistShown);
+    if (playlistShown) {
+        m_playlistPanel->setGeometry(area.width() - playlistWidth, 0, playlistWidth,
                                      area.height());
         m_playlistPanel->show();
+    }
+
+    // 分隔条压在面板左边界上（一半在视频区、一半在面板内）。
+    if (m_playlistGrip) {
+        m_playlistGrip->setVisible(playlistShown);
+        if (playlistShown) {
+            constexpr int gripWidth = 7;
+            m_playlistGrip->setGeometry(area.width() - playlistWidth - gripWidth / 2, 0,
+                                        gripWidth, area.height());
+        }
     }
 
     if (isFullscreenState())
         m_titleBar->setGeometry(0, 0, area.width(), 52);
 
-    const int overlayWidth =
-        (m_playlistVisible && !m_playlistCollapsed && !isFullscreenState())
-            ? area.width() - m_playlistWidth
-            : area.width();
+    const int overlayWidth = playlistShown ? area.width() - playlistWidth : area.width();
     m_controlBar->setGeometry(0, area.height() - ControlBarHeight, overlayWidth,
                               ControlBarHeight);
 
-    if (m_playlistVisible && !m_playlistCollapsed && !isFullscreenState())
+    if (playlistShown)
         m_playlistPanel->raise();
     if (isFullscreenState() && m_titleBar->isVisible())
         m_titleBar->raise();
@@ -2481,7 +3483,7 @@ void MainWindow::positionOverlays()
         const int handleWidth = m_playlistHandle->width();
         const int handleX = m_playlistCollapsed
             ? area.width() - handleWidth
-            : area.width() - PlaylistWidth - handleWidth;
+            : area.width() - playlistWidth - handleWidth;
         m_playlistHandle->setGeometry(handleX,
                                       (area.height() - m_playlistHandle->height()) / 2,
                                       handleWidth, m_playlistHandle->height());
@@ -2489,6 +3491,11 @@ void MainWindow::positionOverlays()
         if (m_playlistHandle->isVisible())
             m_playlistHandle->raise();
     }
+    // 分隔条与折叠手柄必须压在面板之上，否则面板会挡住拖动区域。
+    if (m_playlistGrip && m_playlistGrip->isVisible())
+        m_playlistGrip->raise();
+    if (m_playlistHandle && m_playlistHandle->isVisible())
+        m_playlistHandle->raise();
     m_toast->raise();
 }
 
@@ -2514,6 +3521,84 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     }
 
     // ---------------------------------------------------------------------
+    // 播放列表拖动调宽：在面板左边界附近按下即进入调宽，优先于窗口拖动。
+    // ---------------------------------------------------------------------
+    if (m_body && m_playlistVisible && !m_playlistCollapsed && !isFullscreenState()) {
+        auto* widget = qobject_cast<QWidget*>(watched);
+        const bool ownWindow = widget && widget->window() == this;
+        const bool mouseEvent = event->type() == QEvent::MouseButtonPress
+            || event->type() == QEvent::MouseButtonDblClick
+            || event->type() == QEvent::MouseMove
+            || event->type() == QEvent::MouseButtonRelease;
+        if (ownWindow && mouseEvent) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            const QPoint local = m_body->mapFromGlobal(mouse->globalPosition().toPoint());
+            const int edge = m_body->width() - clampPlaylistWidth(m_playlistWidth);
+            const bool nearEdge = qAbs(local.x() - edge) <= 4;
+            auto* grip = static_cast<PlaylistResizeGrip*>(m_playlistGrip);
+
+            if (event->type() == QEvent::MouseButtonPress
+                && mouse->button() == Qt::LeftButton && nearEdge) {
+                m_playlistResizing = true;
+                m_resizeStartGlobalX = mouse->globalPosition().x();
+                m_resizeStartWidth = m_playlistWidth;
+                if (grip)
+                    grip->setActive(true);
+                m_body->setCursor(Qt::SplitHCursor);
+                event->accept();
+                return true;
+            }
+            if (m_playlistResizing && event->type() == QEvent::MouseMove) {
+                const int delta = m_resizeStartGlobalX - mouse->globalPosition().x();
+                const int target = clampPlaylistWidth(m_resizeStartWidth + delta);
+                if (target != m_playlistWidth) {
+                    if (m_playlistAnim) {
+                        m_playlistAnim->stop();
+                        m_playlistAnim->deleteLater();
+                        m_playlistAnim = nullptr;
+                    }
+                    m_playlistWidth = target;
+                    m_playlistPreferredWidth = target;
+                    positionOverlays();
+                }
+                event->accept();
+                return true;
+            }
+            if (m_playlistResizing && event->type() == QEvent::MouseButtonRelease) {
+                m_playlistResizing = false;
+                if (grip)
+                    grip->setActive(false);
+                m_body->unsetCursor();
+                finishPlaylistResize();
+                event->accept();
+                return true;
+            }
+            if (event->type() == QEvent::MouseButtonDblClick && nearEdge) {
+                // 双击边界恢复默认宽度。
+                if (m_playlistAnim) {
+                    m_playlistAnim->stop();
+                    m_playlistAnim->deleteLater();
+                    m_playlistAnim = nullptr;
+                }
+                m_playlistPreferredWidth = PlaylistWidth;
+                m_playlistWidth = clampPlaylistWidth(PlaylistWidth);
+                positionOverlays();
+                finishPlaylistResize();
+                event->accept();
+                return true;
+            }
+            if (event->type() == QEvent::MouseMove && !m_playlistResizing) {
+                if (grip)
+                    grip->setHovered(nearEdge);
+                if (nearEdge)
+                    m_body->setCursor(Qt::SplitHCursor);
+                else
+                    m_body->unsetCursor();
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
     // 手动拖动窗口：标题栏 / 顶部空白 / 视频画面都走同一条路径。
     // startSystemMove 在部分环境下无效，这里用全局坐标差值直接移动窗口。
     // ---------------------------------------------------------------------
@@ -2524,9 +3609,11 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                 widget == m_controlBar || m_controlBar->isAncestorOf(widget);
             const bool inPlaylist =
                 widget == m_playlistPanel || m_playlistPanel->isAncestorOf(widget);
+            // 分隔条要自己处理拖动，不能被当成「拖动窗口」的区域。
+            const bool onPlaylistGrip = widget == m_playlistGrip;
             const bool interactive = qobject_cast<QAbstractButton*>(widget)
                 || qobject_cast<QSlider*>(widget) || qobject_cast<QLineEdit*>(widget);
-            dragZone = !inControlBar && !inPlaylist && !interactive
+            dragZone = !inControlBar && !inPlaylist && !onPlaylistGrip && !interactive
                 && (widget == m_body || widget == m_titleBar
                     || m_body->isAncestorOf(widget) || m_titleBar->isAncestorOf(widget));
         }
@@ -2747,14 +3834,25 @@ void MainWindow::dropEvent(QDropEvent* event)
 {
     QStringList files;
     QStringList directories;
+    QString torrent;
     for (const QUrl& url : event->mimeData()->urls()) {
         if (!url.isLocalFile())
             continue;
         const QFileInfo info(url.toLocalFile());
         if (info.isDir())
             directories << info.absoluteFilePath();
+        else if (info.isFile() && info.suffix().compare(QStringLiteral("torrent"),
+                                                       Qt::CaseInsensitive) == 0)
+            torrent = info.absoluteFilePath();
         else if (info.isFile() && PlaylistManager::isVideoFile(info.absoluteFilePath()))
             files << info.absoluteFilePath();
+    }
+
+    // 拖入种子文件：直接开播。
+    if (!torrent.isEmpty()) {
+        playTorrent(torrent);
+        event->acceptProposedAction();
+        return;
     }
 
     const int before = m_playlistModel.count();

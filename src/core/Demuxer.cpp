@@ -2,6 +2,9 @@
 
 #include "core/FFmpegUtils.h"
 
+#include <QHash>
+#include <QUrl>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -9,6 +12,48 @@
 extern "C" {
 #include <libavutil/avutil.h>
 #include <libavutil/opt.h>
+}
+
+namespace {
+// 播放器同一时刻只放一路媒体，代理用进程内静态变量传递即可，
+// 不必把它加到 PlayerEngine / MainWindow 的每一层接口上。
+QString g_httpProxy;
+
+// 播放本地 HLS 清单（爱奇艺的 m3u8）时，进程里残留的 http_proxy 会让
+// FFmpeg 去连代理，而分片只接受直连。开播前摘掉这些变量，关闭时原样还原。
+QHash<QString, QString>* g_savedProxyEnv = nullptr;
+
+void suspendProxyEnvironment()
+{
+    if (g_savedProxyEnv)
+        return;
+    static const char* keys[] = {"http_proxy", "https_proxy", "all_proxy",
+                                 "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"};
+    auto* saved = new QHash<QString, QString>();
+    for (const char* key : keys) {
+        const QString name = QString::fromLatin1(key);
+        if (!qEnvironmentVariableIsSet(key))
+            continue;
+        saved->insert(name, QString::fromLocal8Bit(qgetenv(key)));
+        qunsetenv(key);
+    }
+    g_savedProxyEnv = saved;
+}
+
+void restoreProxyEnvironment()
+{
+    if (!g_savedProxyEnv)
+        return;
+    for (auto it = g_savedProxyEnv->cbegin(); it != g_savedProxyEnv->cend(); ++it)
+        qputenv(it.key().toLocal8Bit(), it.value().toLocal8Bit());
+    delete g_savedProxyEnv;
+    g_savedProxyEnv = nullptr;
+}
+}
+
+void Demuxer::setHttpProxy(const QString& proxy)
+{
+    g_httpProxy = proxy.trimmed();
 }
 
 Demuxer::Demuxer() = default;
@@ -36,6 +81,35 @@ bool Demuxer::open(const QString& path, std::string* error)
     const bool localStream = lowerPath.startsWith(QStringLiteral("http://127.0.0.1:")) ||
                              lowerPath.startsWith(QStringLiteral("http://localhost:")) ||
                              lowerPath.startsWith(QStringLiteral("http://[::1]:"));
+    // HLS 清单：本地 .m3u8 / .m3u 与 http(s) 链接都交给 HLS 解封装。
+    // 清单本身与分片、密钥可能分别来自 file / http / https，按白名单放行。
+    QString suffixPath = lowerPath;
+    const int queryPos = suffixPath.indexOf(QLatin1Char('?'));
+    if (queryPos >= 0)
+        suffixPath.truncate(queryPos);
+    const int fragmentPos = suffixPath.indexOf(QLatin1Char('#'));
+    if (fragmentPos >= 0)
+        suffixPath.truncate(fragmentPos);
+    const bool hlsSource = suffixPath.endsWith(QStringLiteral(".m3u8")) ||
+                           suffixPath.endsWith(QStringLiteral(".m3u"));
+    const bool localPlaylist = hlsSource && !network;
+    m_hlsSource = hlsSource;
+    m_transientRetries = 0;
+    if (hlsSource) {
+        av_dict_set(&options, "protocol_whitelist",
+                    "file,http,https,tcp,tls,crypto,httpproxy", 0);
+        // 网络 HLS 的探测数据要真的从 CDN 下回来：腾讯等站点在慢速节点上
+        // 一个分片只能跑到几十 KB/s，默认探测量会让首帧等上几十秒。
+        // 这里压到 512KB / 2 秒，够识别容器与编码，又能明显缩短开播等待。
+        if (network) {
+            av_dict_set(&options, "probesize", "524288", 0);
+            av_dict_set(&options, "analyzeduration", "2000000", 0);
+            av_dict_set(&options, "max_analyze_duration", "2000000", 0);
+        }
+        // 本地清单的分片只接受直连，临时摘掉进程里的代理环境变量。
+        if (localPlaylist)
+            suspendProxyEnvironment();
+    }
     if (localStream) {
         av_dict_set(&options, "rw_timeout", "60000000", 0);
         av_dict_set(&options, "probesize", "524288", 0);
@@ -50,6 +124,18 @@ bool Demuxer::open(const QString& path, std::string* error)
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                     0);
+        // 境外站点的 CDN 地址和解析时的出口 IP 绑定，必须走同一个代理。
+        if (!g_httpProxy.isEmpty()) {
+            av_dict_set(&options, "http_proxy", g_httpProxy.toUtf8().constData(), 0);
+            // 经代理访问 googlevideo 时，Windows schannel 会去在线校验证书吊销，
+            // 而吊销服务器在墙外不可达（0x80092013），握手直接失败。
+            // 只对 YouTube 相关域名放开，国内站点仍保持完整校验。
+            const QString host = QUrl(path).host().toLower();
+            if (host.contains(QStringLiteral("googlevideo.com")) ||
+                host.contains(QStringLiteral("youtube.com")) ||
+                host.contains(QStringLiteral("ytimg.com")))
+                av_dict_set(&options, "tls_verify", "0", 0);
+        }
     }
 
     int ret = avformat_open_input(&fmt, utf8Path.constData(), nullptr, &options);
@@ -154,6 +240,7 @@ void Demuxer::close()
     m_path.clear();
     m_eof.store(false);
     m_seekPending.store(false);
+    restoreProxyEnvironment();
 }
 
 void Demuxer::start()
@@ -228,12 +315,21 @@ void Demuxer::readLoop()
             av_packet_free(&pkt);
             if (!m_running.load())
                 break;
+            // HLS 的分片请求可能因为 CDN 跳转、抖动而失败，av_read_frame 会
+            // 返回 EIO 之类的错误。直接当 EOF 会让播放提前停住，这里重试几次；
+            // 连续失败太多次才认定播放结束。
+            if (m_hlsSource && ret != AVERROR_EOF && m_transientRetries < 40) {
+                ++m_transientRetries;
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                continue;
+            }
             // AVERROR_EOF / EIO / invalid data: treat as end of stream so the
             // playback engine can drain and finish gracefully.
             m_eof.store(true);
             pushEos();
             continue;
         }
+        m_transientRetries = 0;
 
         const int streamIndex = pkt->stream_index;
         if (streamIndex == m_videoIndex && m_videoQueue && m_videoEnabled.load()) {

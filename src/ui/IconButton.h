@@ -24,6 +24,7 @@ public:
         Playlist,
         Settings,
         Screenshot,
+        Download,
         Subtitle,
         Audio,
         Wallpaper,

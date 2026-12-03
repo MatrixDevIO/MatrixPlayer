@@ -26,6 +26,10 @@ public:
     bool open(const QString& path, std::string* error);
     void close();
 
+    // 网络地址需要走的 HTTP 代理（如 http://127.0.0.1:7890）。
+    // YouTube 的 CDN 地址带出口 IP 签名，必须与解析时用同一个代理，否则 5xx。
+    static void setHttpProxy(const QString& proxy);
+
     void start();
     void stop();
 
@@ -102,4 +106,7 @@ private:
     std::atomic<double> m_seekTarget{0.0};
     std::atomic<bool> m_videoEnabled{true};
     std::atomic<bool> m_audioEnabled{true};
+    // 本地 HLS 清单：分片层面的偶发错误可以重试，不能立刻当作播放结束。
+    bool m_hlsSource = false;
+    int m_transientRetries = 0;
 };

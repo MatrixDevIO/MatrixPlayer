@@ -1,0 +1,1 @@
+ERROR: [youku] XNDQ5OTUxMjQ4: Youku server reported error -6004: 该账号检测到有可疑违规、侵权等行为，已限制播放，如有疑问，请向我们反馈; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U
