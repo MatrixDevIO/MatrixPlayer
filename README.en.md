@@ -29,6 +29,7 @@ A cross-platform local video player built with **Qt 6 QWidget + FFmpeg + SDL2 + 
 - [NSIS installer](#nsis-installer)
 - [Packaging notes](#packaging-notes)
 - [Not implemented yet](#not-implemented-yet)
+- [Open-source components and acknowledgements](#open-source-components-and-acknowledgements)
 - [License](#license)
 
 ## Features
@@ -401,6 +402,25 @@ The following are not available and are not claimed as supported:
 - Recording playback to a file or exporting GIFs;
 - Parsing or playing content that requires login, membership, payment or DRM (the app only points users to the original platform), and any form of bypass.
 - On-the-fly playback of high-bitrate YouTube DASH formats with separate audio/video streams (they are fully downloaded and merged to a local cache first, so playback waits for that step). `tools/yt-dlp.exe` needs updating when YouTube changes its internal APIs.
+
+## Open-source components and acknowledgements
+
+This project stands on the shoulders of several open-source projects. Many thanks to their authors and maintainers.
+
+| Component | Purpose | License |
+| --- | --- | --- |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Resolves video pages on Bilibili, YouTube, iQIYI, Tencent Video and Youku into playable stream URLs | Unlicense (public domain) |
+| [FFmpeg](https://ffmpeg.org/) | Demuxing, decoding, HLS playback and A/V muxing | GPLv3 (BtbN gpl-shared build) |
+| [Qt 6](https://www.qt.io/) | Windows, widgets, networking and threading infrastructure | LGPLv3 (dynamic linking) |
+| [SDL2](https://www.libsdl.org/) | Audio output and resampling | zlib |
+
+### yt-dlp
+
+- **Role**: the app bundles `tools/yt-dlp.exe` (2026.11.23) and invokes it as a child process when resolving site videos. For Bilibili, YouTube, iQIYI, Tencent Video and Youku pages, yt-dlp extracts the title, episodes and playable stream URLs, which are then handed to the existing FFmpeg / Qt playback pipeline, so the player does not reimplement each platform's private API.
+- **How it is used**: a muxed video+audio URL is passed straight to FFmpeg; when only separate DASH streams exist, the bundled `ffmpeg.exe` downloads and merges them into a local cache first. Quality switching and downloads reuse the same extraction result. Access is anonymous by default; only when the user places a `cookies.txt` next to the executable is it passed via `--cookies`, and cookies never leave the machine.
+- **Boundaries**: only public content is resolved; playlists are not expanded and login, membership, payment or DRM are never bypassed. Such content only shows “watch on the original platform”.
+- **Verification and updates**: checksums of the bundled executable are in `tools/SHA2-256SUMS`; replacing `tools/yt-dlp.exe` with a newer upstream release keeps up with site API changes.
+- **Acknowledgement**: thanks to the yt-dlp authors and community volunteers who maintain extractors for a huge number of sites. Without this project, supporting Bilibili / YouTube and similar platforms at this cost would not be possible.
 
 ## License
 

@@ -1138,7 +1138,7 @@ QNetworkRequest makeRequest(const QUrl& url)
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                                     "MatrixPlayer/1.0.1"));
+                                     "MatrixPlayer/1.0.2"));
     request.setRawHeader("Accept",
                          "text/html,application/xhtml+xml,application/vnd.apple.mpegurl,"
                          "video/*,*/*;q=0.8");

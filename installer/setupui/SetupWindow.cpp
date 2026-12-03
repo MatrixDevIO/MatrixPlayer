@@ -276,7 +276,7 @@ protected:
         painter.setFont(uiFont(11));
         painter.setPen(QColor(0x5F, 0x6A, 0x82));
         painter.drawText(QRectF(41, 202, bounds.width() - 60, 18),
-                         Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("版本 1.0.1"));
+                         Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("版本 1.0.2"));
 
         painter.setPen(QPen(QColor(255, 255, 255, 14), 1.0));
         painter.drawLine(QPointF(40, 238), QPointF(bounds.width() - 40, 238));
@@ -456,7 +456,7 @@ QWidget* SetupWindow::createMainPage()
     footer->setContentsMargins(0, 0, 0, 0);
     footer->setSpacing(10);
     footer->addWidget(makeLabel(
-        QStringLiteral("版本 1.0.1 · 安装后约占用 %1 MB").arg(InstalledSizeMb),
+        QStringLiteral("版本 1.0.2 · 安装后约占用 %1 MB").arg(InstalledSizeMb),
         QStringLiteral("color:#5F6A82;font-size:11px;background:transparent;"), page));
     footer->addStretch(1);
 
