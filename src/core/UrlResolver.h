@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QImage>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -145,8 +146,12 @@ private:
     void resolveTencentAlbum(const QString& pageUrl);
     void handleTencentPageReply(QNetworkReply* reply);
     void handleTencentEpisodesReply(QNetworkReply* reply);
+    // yt-dlp 的解析结果（JSON）→ 播放地址：合流直连、CDN 测速、分流 remux 或下载缓存。
+    void applySiteInfo(const QJsonObject& info, const QString& pageUrl);
     // 边下边播：yt-dlp 把合并后的数据写到标准输出，同时写入缓存文件。
-    void startSiteStream(const QString& pageUrl, const QString& videoId, qint64 durationMs);
+    // info 非空时用 --load-info-json 复用已解析结果，省掉下载前的二次提取。
+    void startSiteStream(const QString& pageUrl, const QString& videoId, qint64 durationMs,
+                         const QJsonObject& info = QJsonObject());
     // YouTube 只剩分流格式（video only + audio only）：用 ffmpeg 双输入 remux
     // 成 matroska 写到标准输出，播放器照样边收边播，不必等整段下载完成。
     void startYouTubeRemux(const QString& pageUrl, const QString& videoId,
@@ -243,11 +248,20 @@ private:
     QString m_sitePageUrl;
     QString m_siteVideoId;
     QString m_siteDownloadPath;
+    // 分集探测刚解析出的单视频信息：播放解析在一小段时间内直接复用，
+    // 避免为同一份数据再启动一次 yt-dlp。
+    QString m_siteInfoCacheUrl;
+    QJsonObject m_siteInfoCache;
+    qint64 m_siteInfoCacheAtMs = 0;
     QString m_streamPartPath;
     QString m_streamPageUrl;
     QString m_streamTitle;
     QString m_streamPath;
     QString m_streamErrorBuffer;
+    QString m_streamVideoId;
+    // 下载阶段复用的解析结果文件；失败时回退到页面地址重新解析一次。
+    QString m_streamInfoPath;
+    bool m_streamRetriedWithoutInfo = false;
     qint64 m_streamDurationMs = 0;
     qint64 m_streamBytes = 0;
     qint64 m_streamTotalBytes = 0;

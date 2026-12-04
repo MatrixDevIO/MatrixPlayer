@@ -378,12 +378,12 @@ The installer consists of `installer/MatrixPlayer.nsi` and the custom Qt install
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ```
 
-The script builds and deploys `dist\MatrixPlayer`, builds the custom installer UI with windeployqt, then produces `dist\MatrixPlayer-Setup-1.0.2.exe` with NSIS.
+The script builds and deploys `dist\MatrixPlayer`, builds the custom installer UI with windeployqt, then produces `dist\MatrixPlayer-Setup-1.0.3.exe` with NSIS.
 
-- The whole UI is custom-painted: dark panel, rounded corners, custom title bar and buttons. It is a single page with the brand logo, a short product intro, an auto-rotating feature showcase, the install-directory selector and a centered "Install now" button; a "Cancel install" button appears while installing, and the window closes automatically after success.
+- The whole UI is custom-painted: dark panel, rounded corners, custom title bar and buttons. It is a single page with the brand logo, a short product intro, an auto-rotating feature showcase, the install-directory selector and a centered "Install now" button. A "Cancel install" button appears while installing; on success the page shows a success icon with "Installation complete" and a "Launch now" checkbox (checked by default), and "Done" launches the player or just closes the window depending on the checkbox.
 - Default target is `$PROGRAMFILES64\MatrixPlayer`; without admin rights it falls back to `$LOCALAPPDATA\MatrixPlayer`, while an explicit `/D=` target is respected.
 - Creates desktop and start-menu shortcuts and ships an uninstaller.
-- Silent install is supported: `MatrixPlayer-Setup-1.0.2.exe /S` (optionally `/D=target`).
+- Silent install is supported: `MatrixPlayer-Setup-1.0.3.exe /S` (optionally `/D=target`).
 
 ## Packaging notes
 

@@ -17,12 +17,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "MatrixPlayer"
             VALUE "FileDescription", "Matrix Player"
-            VALUE "FileVersion", "1.0.2"
+            VALUE "FileVersion", "1.0.3"
             VALUE "InternalName", "MatrixPlayer"
             VALUE "LegalCopyright", "Copyright (C) 2026 MatrixPlayer"
             VALUE "OriginalFilename", "MatrixPlayer.exe"
             VALUE "ProductName", "Matrix Player"
-            VALUE "ProductVersion", "1.0.2"
+            VALUE "ProductVersion", "1.0.3"
         END
     END
     BLOCK "VarFileInfo"

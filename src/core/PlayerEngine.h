@@ -13,6 +13,10 @@
 #include <QString>
 #include <QTimer>
 
+#include <atomic>
+#include <memory>
+#include <thread>
+
 class PlayerEngine : public QObject {
     Q_OBJECT
 
@@ -27,6 +31,8 @@ public:
     explicit PlayerEngine(QObject* parent = nullptr);
     ~PlayerEngine() override;
 
+    // 本地文件同步打开；http/https 地址在后台线程完成阻塞的建连与探测，
+    // 打开结果通过 mediaOpened / errorOccurred 异步通知，期间 UI 线程保持响应。
     bool open(const QString& path, qint64 startPositionMs = 0);
     void stop();
 
@@ -94,6 +100,13 @@ signals:
     void errorOccurred(const QString& message);
 
 private:
+    struct AsyncOpenResult;
+
+    bool startPlayback(const QString& path, qint64 startPositionMs);
+    void beginNetworkOpen(const QString& path, qint64 startPositionMs);
+    void handleNetworkOpenFinished(quint64 generation);
+    void cancelPendingOpen();
+
     void onTick();
     void presentDueFrames(double clockSeconds);
     double masterClock();
@@ -139,4 +152,13 @@ private:
 
     QElapsedTimer m_positionTimer;
     int m_lastEmittedMs = -1;
+
+    std::thread m_openThread;
+    std::shared_ptr<std::atomic<bool>> m_openCancel;
+    std::shared_ptr<AsyncOpenResult> m_openResult;
+    quint64 m_openGeneration = 0;
+    QString m_pendingOpenPath;
+    qint64 m_pendingOpenStartMs = 0;
+    // 网络异步打开完成前用户已要求暂停（切换硬解等），开播后立即补上暂停。
+    bool m_pendingPauseAfterOpen = false;
 };

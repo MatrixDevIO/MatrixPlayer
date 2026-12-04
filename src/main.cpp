@@ -23,7 +23,7 @@ int main(int argc, char* argv[])
     QApplication::setOrganizationName(QStringLiteral("MatrixPlayer"));
     QApplication::setOrganizationDomain(QStringLiteral("matrixplayer.app"));
     QApplication::setApplicationName(QStringLiteral("MatrixPlayer"));
-    QApplication::setApplicationVersion(QStringLiteral("1.0.2"));
+    QApplication::setApplicationVersion(QStringLiteral("1.0.3"));
     QApplication::setWindowIcon(BrandLogo::icon());
 
     Theme::apply(app);

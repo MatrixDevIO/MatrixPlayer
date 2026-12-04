@@ -37,4 +37,4 @@ try {
     Pop-Location
 }
 
-Write-Host "Done: $root\dist\MatrixPlayer-Setup-1.0.2.exe"
+Write-Host "Done: $root\dist\MatrixPlayer-Setup-1.0.3.exe"

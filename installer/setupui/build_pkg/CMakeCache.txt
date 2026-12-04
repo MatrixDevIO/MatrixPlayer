@@ -124,7 +124,7 @@ CMAKE_LINKER:FILEPATH=D:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/
 // the full path to an executable or just the tool name if it is
 // expected to be in the PATH. The tool selected depends on the
 // CMAKE_GENERATOR used to configure the project:
-CMAKE_MAKE_PROGRAM:UNINITIALIZED=D:/Pocs/_deps/miniconda3/Scripts/ninja.exe
+CMAKE_MAKE_PROGRAM:UNINITIALIZED=D:\Pocs\_deps\miniconda3\Scripts\ninja.exe
 
 //Flags used by the linker during the creation of modules during
 // all build types.
@@ -153,7 +153,7 @@ CMAKE_MT:FILEPATH=C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/mt
 // find_package(), find_program(), find_library(), find_file(),
 // and find_path(). Empty by default; intended to be set by the
 // project or the user.
-CMAKE_PREFIX_PATH:UNINITIALIZED=D:/Qt/6.8.3/msvc2022_64
+CMAKE_PREFIX_PATH:UNINITIALIZED=D:\Qt\6.8.3\msvc2022_64
 
 //Value Computed by CMake
 CMAKE_PROJECT_COMPAT_VERSION:STATIC=

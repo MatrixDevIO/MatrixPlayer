@@ -126,7 +126,7 @@ events:
     found: "D:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/cl.exe"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -237,7 +237,7 @@ events:
     found: "D:/Pocs/CMake/share/cmake-4.5/Modules/CMakeCXXCompilerId.cpp.in"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -485,7 +485,7 @@ events:
     found: "D:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/link.exe"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -919,7 +919,7 @@ events:
     found: false
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -1109,7 +1109,7 @@ events:
     found: "D:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/link.exe"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -1326,7 +1326,7 @@ events:
     found: "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/mt.exe"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -1516,7 +1516,7 @@ events:
     found: "D:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/lib.exe"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -1760,7 +1760,7 @@ events:
     found: "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/rc.exe"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -1859,8 +1859,8 @@ events:
     checks:
       - "Detecting CXX compiler ABI info"
     directories:
-      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-i3ps5t"
-      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-i3ps5t"
+      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-nevmyf"
+      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-nevmyf"
     cmakeVariables:
       CMAKE_CXX_FLAGS: "/DWIN32 /D_WINDOWS /EHsc"
       CMAKE_CXX_FLAGS_DEBUG: "/Zi /Ob0 /Od /RTC1"
@@ -1871,11 +1871,11 @@ events:
       variable: "CMAKE_CXX_ABI_COMPILED"
       cached: false
       stdout: |
-        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-i3ps5t'
+        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-nevmyf'
         
-        Run Build Command(s): D:/Pocs/_deps/miniconda3/Scripts/ninja.exe -v cmTC_99e41
-        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -MDd /showIncludes /FoCMakeFiles\\cmTC_99e41.dir\\CMakeCXXCompilerABI.cpp.obj /FdCMakeFiles\\cmTC_99e41.dir\\ /FS -c D:\\Pocs\\CMake\\share\\cmake-4.5\\Modules\\CMakeCXXCompilerABI.cpp
-        [2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_99e41.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_99e41.dir\\CMakeCXXCompilerABI.cpp.obj  /out:cmTC_99e41.exe /implib:cmTC_99e41.lib /pdb:cmTC_99e41.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
+        Run Build Command(s): D:\\Pocs\\_deps\\miniconda3\\Scripts\\ninja.exe -v cmTC_33d6a
+        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -MDd /showIncludes /FoCMakeFiles\\cmTC_33d6a.dir\\CMakeCXXCompilerABI.cpp.obj /FdCMakeFiles\\cmTC_33d6a.dir\\ /FS -c D:\\Pocs\\CMake\\share\\cmake-4.5\\Modules\\CMakeCXXCompilerABI.cpp
+        [2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_33d6a.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_33d6a.dir\\CMakeCXXCompilerABI.cpp.obj  /out:cmTC_33d6a.exe /implib:cmTC_33d6a.lib /pdb:cmTC_33d6a.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
         
       exitCode: 0
   -
@@ -1888,7 +1888,7 @@ events:
       Parsed CXX implicit link information:
         link line regex: [^( *|.*[/\\])(ld[0-9]*(|\\.[a-rt-z][a-z]*|\\.s[a-np-z][a-z]*|\\.so[a-z]+)|link\\.exe|lld-link(\\.exe)?|CMAKE_LINK_STARTFILE-NOTFOUND|([^/\\]+-)?ld|collect2)[^/\\]*( |$)]
         linker tool regex: [^[ 	]*(->|"|[0-9]+>[ 	-]*Build:[ 	0-9]+ ms[ 	]*)?[ 	]*(([^"]*[/\\])?(ld[0-9]*(|\\.[a-rt-z][a-z]*|\\.s[a-np-z][a-z]*|\\.so[a-z]+)|link\\.exe|lld-link(\\.exe)?))("|,| |$)]
-        link line: [[2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_99e41.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_99e41.dir\\CMakeCXXCompilerABI.cpp.obj  /out:cmTC_99e41.exe /implib:cmTC_99e41.lib /pdb:cmTC_99e41.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."] ==> linker [D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe]
+        link line: [[2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_33d6a.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_33d6a.dir\\CMakeCXXCompilerABI.cpp.obj  /out:cmTC_33d6a.exe /implib:cmTC_33d6a.lib /pdb:cmTC_33d6a.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."] ==> linker [D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe]
         linker tool for 'CXX': D:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/link.exe 
         implicit libs: []
         implicit objs: []
@@ -2352,7 +2352,7 @@ events:
     found: "d:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/modules/../modules/modules.json"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -2468,8 +2468,8 @@ events:
     checks:
       - "Performing Test CMAKE_HAVE_LIBC_PTHREAD"
     directories:
-      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ga3ys2"
-      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ga3ys2"
+      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-v7vyh0"
+      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-v7vyh0"
     cmakeVariables:
       CMAKE_CXX_FLAGS: "/DWIN32 /D_WINDOWS /EHsc"
       CMAKE_CXX_FLAGS_DEBUG: "/Zi /Ob0 /Od /RTC1"
@@ -2480,13 +2480,13 @@ events:
       variable: "CMAKE_HAVE_LIBC_PTHREAD"
       cached: true
       stdout: |
-        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ga3ys2'
+        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-v7vyh0'
         
-        Run Build Command(s): D:/Pocs/_deps/miniconda3/Scripts/ninja.exe -v cmTC_e4865
-        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DCMAKE_HAVE_LIBC_PTHREAD -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_e4865.dir\\src.cxx.obj /FdCMakeFiles\\cmTC_e4865.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-ga3ys2\\src.cxx
-        FAILED: [code=2] CMakeFiles/cmTC_e4865.dir/src.cxx.obj 
-        "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DCMAKE_HAVE_LIBC_PTHREAD -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_e4865.dir\\src.cxx.obj /FdCMakeFiles\\cmTC_e4865.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-ga3ys2\\src.cxx
-        D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-ga3ys2\\src.cxx(1): fatal error C1083: 无法打开包括文件: “pthread.h”: No such file or directory
+        Run Build Command(s): D:\\Pocs\\_deps\\miniconda3\\Scripts\\ninja.exe -v cmTC_f8b81
+        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DCMAKE_HAVE_LIBC_PTHREAD -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_f8b81.dir\\src.cxx.obj /FdCMakeFiles\\cmTC_f8b81.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-v7vyh0\\src.cxx
+        FAILED: [code=2] CMakeFiles/cmTC_f8b81.dir/src.cxx.obj 
+        "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DCMAKE_HAVE_LIBC_PTHREAD -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_f8b81.dir\\src.cxx.obj /FdCMakeFiles\\cmTC_f8b81.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-v7vyh0\\src.cxx
+        D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-v7vyh0\\src.cxx(1): fatal error C1083: 无法打开包括文件: “pthread.h”: No such file or directory
         ninja: build stopped: subcommand failed.
         
       exitCode: 2
@@ -2505,8 +2505,8 @@ events:
     checks:
       - "Looking for pthread_create in pthreads"
     directories:
-      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-vhlfrf"
-      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-vhlfrf"
+      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ghgm7j"
+      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ghgm7j"
     cmakeVariables:
       CMAKE_CXX_FLAGS: "/DWIN32 /D_WINDOWS /EHsc"
       CMAKE_CXX_FLAGS_DEBUG: "/Zi /Ob0 /Od /RTC1"
@@ -2517,14 +2517,14 @@ events:
       variable: "CMAKE_HAVE_PTHREADS_CREATE"
       cached: true
       stdout: |
-        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-vhlfrf'
+        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ghgm7j'
         
-        Run Build Command(s): D:/Pocs/_deps/miniconda3/Scripts/ninja.exe -v cmTC_a06ee
-        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DCHECK_FUNCTION_EXISTS=pthread_create -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_a06ee.dir\\CheckFunctionExists.cxx.obj /FdCMakeFiles\\cmTC_a06ee.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-vhlfrf\\CheckFunctionExists.cxx
-        [2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_a06ee.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_a06ee.dir\\CheckFunctionExists.cxx.obj  /out:cmTC_a06ee.exe /implib:cmTC_a06ee.lib /pdb:cmTC_a06ee.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  pthreads.lib  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
-        FAILED: [code=4294967295] cmTC_a06ee.exe 
-        C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_a06ee.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_a06ee.dir\\CheckFunctionExists.cxx.obj  /out:cmTC_a06ee.exe /implib:cmTC_a06ee.lib /pdb:cmTC_a06ee.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  pthreads.lib  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
-        LINK Pass 1: command "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe /nologo CMakeFiles\\cmTC_a06ee.dir\\CheckFunctionExists.cxx.obj /out:cmTC_a06ee.exe /implib:cmTC_a06ee.lib /pdb:cmTC_a06ee.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console pthreads.lib kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTFILE:CMakeFiles\\cmTC_a06ee.dir/intermediate.manifest CMakeFiles\\cmTC_a06ee.dir/manifest.res" failed (exit code 1104) with the following output:
+        Run Build Command(s): D:\\Pocs\\_deps\\miniconda3\\Scripts\\ninja.exe -v cmTC_09b17
+        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DCHECK_FUNCTION_EXISTS=pthread_create -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_09b17.dir\\CheckFunctionExists.cxx.obj /FdCMakeFiles\\cmTC_09b17.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-ghgm7j\\CheckFunctionExists.cxx
+        [2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_09b17.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_09b17.dir\\CheckFunctionExists.cxx.obj  /out:cmTC_09b17.exe /implib:cmTC_09b17.lib /pdb:cmTC_09b17.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  pthreads.lib  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
+        FAILED: [code=4294967295] cmTC_09b17.exe 
+        C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_09b17.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_09b17.dir\\CheckFunctionExists.cxx.obj  /out:cmTC_09b17.exe /implib:cmTC_09b17.lib /pdb:cmTC_09b17.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  pthreads.lib  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
+        LINK Pass 1: command "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe /nologo CMakeFiles\\cmTC_09b17.dir\\CheckFunctionExists.cxx.obj /out:cmTC_09b17.exe /implib:cmTC_09b17.lib /pdb:cmTC_09b17.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console pthreads.lib kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTFILE:CMakeFiles\\cmTC_09b17.dir/intermediate.manifest CMakeFiles\\cmTC_09b17.dir/manifest.res" failed (exit code 1104) with the following output:
         LINK : fatal error LNK1104: 无法打开文件“pthreads.lib”\x0d
         ninja: build stopped: subcommand failed.
         
@@ -2544,8 +2544,8 @@ events:
     checks:
       - "Looking for pthread_create in pthread"
     directories:
-      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-dczeus"
-      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-dczeus"
+      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ioak3s"
+      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ioak3s"
     cmakeVariables:
       CMAKE_CXX_FLAGS: "/DWIN32 /D_WINDOWS /EHsc"
       CMAKE_CXX_FLAGS_DEBUG: "/Zi /Ob0 /Od /RTC1"
@@ -2556,14 +2556,14 @@ events:
       variable: "CMAKE_HAVE_PTHREAD_CREATE"
       cached: true
       stdout: |
-        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-dczeus'
+        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ioak3s'
         
-        Run Build Command(s): D:/Pocs/_deps/miniconda3/Scripts/ninja.exe -v cmTC_5e977
-        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DCHECK_FUNCTION_EXISTS=pthread_create -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_5e977.dir\\CheckFunctionExists.cxx.obj /FdCMakeFiles\\cmTC_5e977.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-dczeus\\CheckFunctionExists.cxx
-        [2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_5e977.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_5e977.dir\\CheckFunctionExists.cxx.obj  /out:cmTC_5e977.exe /implib:cmTC_5e977.lib /pdb:cmTC_5e977.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  pthread.lib  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
-        FAILED: [code=4294967295] cmTC_5e977.exe 
-        C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_5e977.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_5e977.dir\\CheckFunctionExists.cxx.obj  /out:cmTC_5e977.exe /implib:cmTC_5e977.lib /pdb:cmTC_5e977.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  pthread.lib  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
-        LINK Pass 1: command "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe /nologo CMakeFiles\\cmTC_5e977.dir\\CheckFunctionExists.cxx.obj /out:cmTC_5e977.exe /implib:cmTC_5e977.lib /pdb:cmTC_5e977.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console pthread.lib kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTFILE:CMakeFiles\\cmTC_5e977.dir/intermediate.manifest CMakeFiles\\cmTC_5e977.dir/manifest.res" failed (exit code 1104) with the following output:
+        Run Build Command(s): D:\\Pocs\\_deps\\miniconda3\\Scripts\\ninja.exe -v cmTC_7d50a
+        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DCHECK_FUNCTION_EXISTS=pthread_create -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_7d50a.dir\\CheckFunctionExists.cxx.obj /FdCMakeFiles\\cmTC_7d50a.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-ioak3s\\CheckFunctionExists.cxx
+        [2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_7d50a.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_7d50a.dir\\CheckFunctionExists.cxx.obj  /out:cmTC_7d50a.exe /implib:cmTC_7d50a.lib /pdb:cmTC_7d50a.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  pthread.lib  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
+        FAILED: [code=4294967295] cmTC_7d50a.exe 
+        C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_7d50a.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_7d50a.dir\\CheckFunctionExists.cxx.obj  /out:cmTC_7d50a.exe /implib:cmTC_7d50a.lib /pdb:cmTC_7d50a.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  pthread.lib  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
+        LINK Pass 1: command "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe /nologo CMakeFiles\\cmTC_7d50a.dir\\CheckFunctionExists.cxx.obj /out:cmTC_7d50a.exe /implib:cmTC_7d50a.lib /pdb:cmTC_7d50a.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console pthread.lib kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTFILE:CMakeFiles\\cmTC_7d50a.dir/intermediate.manifest CMakeFiles\\cmTC_7d50a.dir/manifest.res" failed (exit code 1104) with the following output:
         LINK : fatal error LNK1104: 无法打开文件“pthread.lib”\x0d
         ninja: build stopped: subcommand failed.
         
@@ -2584,8 +2584,8 @@ events:
     checks:
       - "Performing Test HAVE_STDATOMIC"
     directories:
-      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ckhdd3"
-      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ckhdd3"
+      source: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-8u7xrz"
+      binary: "D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-8u7xrz"
     cmakeVariables:
       CMAKE_CXX_FLAGS: "/DWIN32 /D_WINDOWS /EHsc"
       CMAKE_CXX_FLAGS_DEBUG: "/Zi /Ob0 /Od /RTC1"
@@ -2596,11 +2596,11 @@ events:
       variable: "HAVE_STDATOMIC"
       cached: true
       stdout: |
-        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-ckhdd3'
+        Change Dir: 'D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/CMakeScratch/TryCompile-8u7xrz'
         
-        Run Build Command(s): D:/Pocs/_deps/miniconda3/Scripts/ninja.exe -v cmTC_836bc
-        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DHAVE_STDATOMIC -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_836bc.dir\\src.cxx.obj /FdCMakeFiles\\cmTC_836bc.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-ckhdd3\\src.cxx
-        [2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_836bc.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_836bc.dir\\src.cxx.obj  /out:cmTC_836bc.exe /implib:cmTC_836bc.lib /pdb:cmTC_836bc.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
+        Run Build Command(s): D:\\Pocs\\_deps\\miniconda3\\Scripts\\ninja.exe -v cmTC_b9a6f
+        [1/2] "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\cl.exe"  /nologo /TP -DHAVE_STDATOMIC -D_MBCS  /DWIN32 /D_WINDOWS /EHsc  /Zi /Ob0 /Od /RTC1 -std:c++17 -MDd /showIncludes /FoCMakeFiles\\cmTC_b9a6f.dir\\src.cxx.obj /FdCMakeFiles\\cmTC_b9a6f.dir\\ /FS -c D:\\Pocs\\MatrixPlayer\\installer\\setupui\\build_pkg\\CMakeFiles\\CMakeScratch\\TryCompile-8u7xrz\\src.cxx
+        [2/2] C:\\WINDOWS\\system32\\cmd.exe /C "cd . && D:\\Pocs\\CMake\\bin\\cmake.exe -E vs_link_exe --msvc-ver=1951 --intdir=CMakeFiles\\cmTC_b9a6f.dir --rc="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\rc.exe" --mt="C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\mt.exe" --manifests  -- "D:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\Hostx64\\x64\\link.exe" /nologo CMakeFiles\\cmTC_b9a6f.dir\\src.cxx.obj  /out:cmTC_b9a6f.exe /implib:cmTC_b9a6f.lib /pdb:cmTC_b9a6f.pdb /version:0.0 /machine:x64  /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
         
       exitCode: 0
   -
@@ -2707,7 +2707,7 @@ events:
       version: "6.8.3"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -2940,7 +2940,7 @@ events:
       version: "6.8.3"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -3173,7 +3173,7 @@ events:
       version: "6.8.3"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -3387,7 +3387,7 @@ events:
     found: "D:/Qt/6.8.3/msvc2022_64/bin/windeployqt.exe"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -3569,7 +3569,7 @@ events:
       version: "6.8.3"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -3885,7 +3885,7 @@ events:
     found: false
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -4209,7 +4209,7 @@ events:
     found: false
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -4721,7 +4721,7 @@ events:
     found: false
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -5223,7 +5223,7 @@ events:
     found: false
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -5417,7 +5417,7 @@ events:
       version: "6.8.3"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -5599,7 +5599,7 @@ events:
       version: "6.8.3"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -5793,7 +5793,7 @@ events:
       version: "6.8.3"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -5975,7 +5975,7 @@ events:
       version: "6.8.3"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"
@@ -6879,7 +6879,7 @@ events:
       version: "6.8.3"
     search_context:
       CMAKE_PREFIX_PATH:
-        - "D:/Qt/6.8.3/msvc2022_64"
+        - "D:\\Qt\\6.8.3\\msvc2022_64"
       ENV{PATH}:
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64"
         - "d:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\VC\\VCPackages"

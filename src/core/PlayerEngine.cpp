@@ -3,15 +3,22 @@
 #include "core/FFmpegUtils.h"
 
 #include <QFileInfo>
+#include <QMetaObject>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/avutil.h>
 }
+
+struct PlayerEngine::AsyncOpenResult {
+    AVFormatContext* format = nullptr;
+    std::string error;
+};
 
 PlayerEngine::PlayerEngine(QObject* parent)
     : QObject(parent)
@@ -38,12 +45,100 @@ bool PlayerEngine::open(const QString& path, qint64 startPositionMs)
 {
     stop();
 
+    const QString lowerPath = path.toLower();
+    const bool network = lowerPath.startsWith(QStringLiteral("http://")) ||
+                         lowerPath.startsWith(QStringLiteral("https://"));
+    if (network) {
+        // avformat_open_input / find_stream_info 在网络上可能阻塞几十秒，
+        // 放到后台线程，主窗口在这期间仍然可以拖动、点击和重绘。
+        beginNetworkOpen(path, startPositionMs);
+        return true;
+    }
+
     std::string error;
     if (!m_demuxer.open(path, &error)) {
         emit errorOccurred(QString::fromStdString(error));
         return false;
     }
+    return startPlayback(path, startPositionMs);
+}
 
+void PlayerEngine::beginNetworkOpen(const QString& path, qint64 startPositionMs)
+{
+    m_pendingOpenPath = path;
+    m_pendingOpenStartMs = startPositionMs;
+    const quint64 generation = ++m_openGeneration;
+
+    m_openCancel = std::make_shared<std::atomic<bool>>(false);
+    m_openResult = std::make_shared<AsyncOpenResult>();
+
+    auto result = m_openResult;
+    auto cancel = m_openCancel;
+    m_openThread = std::thread([this, path, generation, result, cancel] {
+        std::string error;
+        result->format = Demuxer::openInputBlocking(path, cancel.get(), &error);
+        result->error = std::move(error);
+        QMetaObject::invokeMethod(
+            this, [this, generation] { handleNetworkOpenFinished(generation); },
+            Qt::QueuedConnection);
+    });
+}
+
+void PlayerEngine::handleNetworkOpenFinished(quint64 generation)
+{
+    if (generation != m_openGeneration || !m_openResult)
+        return;
+
+    if (m_openThread.joinable())
+        m_openThread.join();
+
+    const auto result = m_openResult;
+    m_openResult.reset();
+    m_openCancel.reset();
+
+    if (!result->format) {
+        m_pendingOpenPath.clear();
+        emit errorOccurred(result->error.empty()
+                               ? QStringLiteral("无法打开网络媒体")
+                               : QString::fromStdString(result->error));
+        return;
+    }
+
+    std::string error;
+    const bool adopted = m_demuxer.adoptInput(result->format, m_pendingOpenPath, &error);
+    // adoptInput 成功后所有权已转给 Demuxer；失败时它也会自行关闭。
+    result->format = nullptr;
+    if (!adopted) {
+        m_pendingOpenPath.clear();
+        emit errorOccurred(QString::fromStdString(error));
+        return;
+    }
+
+    const QString path = m_pendingOpenPath;
+    const qint64 startPositionMs = m_pendingOpenStartMs;
+    m_pendingOpenPath.clear();
+    startPlayback(path, startPositionMs);
+}
+
+void PlayerEngine::cancelPendingOpen()
+{
+    // 使在途的打开结果失效，并通知 FFmpeg 中断阻塞中的网络读写。
+    ++m_openGeneration;
+    if (m_openCancel)
+        m_openCancel->store(true);
+    if (m_openThread.joinable())
+        m_openThread.join();
+    if (m_openResult) {
+        Demuxer::closeInput(m_openResult->format);
+        m_openResult.reset();
+    }
+    m_openCancel.reset();
+    m_pendingOpenPath.clear();
+    m_pendingOpenStartMs = 0;
+}
+
+bool PlayerEngine::startPlayback(const QString& path, qint64 startPositionMs)
+{
     m_path = path;
     m_info = MediaInfo{};
     m_info.path = path;
@@ -109,7 +204,10 @@ bool PlayerEngine::open(const QString& path, qint64 startPositionMs)
     }
 
     m_frames.reset();
-    m_demuxer.seekImmediate(startSeconds);
+    // 刚打开的输入本来就在开头；对网络源执行 seek 会额外发起一次阻塞的
+    // Range 请求，这里只在确实需要跳转时才 seek。
+    if (startSeconds > 0.0)
+        m_demuxer.seekImmediate(startSeconds);
     m_videoClock.set(startSeconds, false);
     m_videoClock.setSpeed(m_speed);
 
@@ -197,11 +295,19 @@ bool PlayerEngine::open(const QString& path, qint64 startPositionMs)
         emit warningOccurred(QStringLiteral("硬件解码不可用，已自动切换为软件解码"));
     }
 
+    if (m_pendingPauseAfterOpen) {
+        m_pendingPauseAfterOpen = false;
+        pause();
+    }
+
     return true;
 }
 
 void PlayerEngine::stop()
 {
+    // 先取消可能在后台阻塞的网络打开，避免切换视频 / 退出时留下悬挂线程。
+    cancelPendingOpen();
+
     const bool hadMedia = m_demuxer.isOpen();
 
     m_tickTimer.stop();
@@ -228,6 +334,7 @@ void PlayerEngine::stop()
     m_lastAspect = 16.0 / 9.0;
     m_lastPresentedPts = 0.0;
     m_lastEmittedMs = -1;
+    m_pendingPauseAfterOpen = false;
 
     if (hadMedia) {
         emit stateChanged(m_state);
@@ -366,9 +473,14 @@ void PlayerEngine::setHardwareDecoding(bool enabled)
         const QString path = m_path;
         const qint64 position = m_positionMs;
         const State previous = m_state;
-        open(path, position);
-        if (previous == State::Paused)
-            pause();
+        const bool opened = open(path, position);
+        if (opened && previous == State::Paused) {
+            // 本地文件已经同步打开完；网络地址仍在后台打开，等开播后补暂停。
+            if (m_demuxer.isOpen())
+                pause();
+            else
+                m_pendingPauseAfterOpen = true;
+        }
     }
 }
 

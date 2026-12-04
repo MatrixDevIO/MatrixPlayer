@@ -668,16 +668,19 @@ QString systemProxyFromRegistry()
     return QString();
 }
 
+// 代理探测会同步等待端口 / CONNECT 响应，必须在后台或已知缓存下使用；
+// 结果放成文件级缓存，供下载等不应阻塞 UI 的入口复用。
+QString g_cachedProxy;
+QDateTime g_proxyCheckedAt;
+
 QString detectOutboundProxy()
 {
-    static QString cached;
-    static QDateTime checkedAt;
     const QDateTime now = QDateTime::currentDateTime();
-    if (checkedAt.isValid()) {
+    if (g_proxyCheckedAt.isValid()) {
         // 成功的结果缓存十分钟；没找到时代理可能是刚关 / 刚开，一分钟后就重试。
-        const int ttl = cached.isEmpty() ? 60 : 600;
-        if (checkedAt.secsTo(now) < ttl)
-            return cached;
+        const int ttl = g_cachedProxy.isEmpty() ? 60 : 600;
+        if (g_proxyCheckedAt.secsTo(now) < ttl)
+            return g_cachedProxy;
     }
 
     QStringList candidates;
@@ -695,15 +698,26 @@ QString detectOutboundProxy()
     for (int port : {7890, 7897, 10809, 10808, 1080, 8889, 8080})
         add(QStringLiteral("http://127.0.0.1:%1").arg(port));
 
-    cached.clear();
+    g_cachedProxy.clear();
     for (const QString& proxy : candidates) {
         if (proxyReachesYouTube(proxy)) {
-            cached = proxy;
+            g_cachedProxy = proxy;
             break;
         }
     }
-    checkedAt = now;
-    return cached;
+    g_proxyCheckedAt = now;
+    return g_cachedProxy;
+}
+
+// 只读取探测缓存，不发起任何同步网络请求；下载这种不能卡 UI 的路径用它。
+QString cachedOutboundProxy()
+{
+    if (!g_proxyCheckedAt.isValid())
+        return QString();
+    const int ttl = g_cachedProxy.isEmpty() ? 60 : 600;
+    if (g_proxyCheckedAt.secsTo(QDateTime::currentDateTime()) >= ttl)
+        return QString();
+    return g_cachedProxy;
 }
 
 // 需要境外网络的站点才走代理，其余一律直连。
@@ -740,11 +754,19 @@ QString youTubeScratchRoot()
     if (!overrideDir.isEmpty() && ensureWritableDirectory(overrideDir))
         return QDir::cleanPath(overrideDir);
 
+    // 选目录会遍历磁盘卷，断开的网络盘可能让这一步卡住；
+    // 同一进程内结果固定，缓存下来避免每次下载都重复枚举。
+    static QString cachedRoot;
+    if (!cachedRoot.isEmpty() && QDir(cachedRoot).exists())
+        return cachedRoot;
+
     const QString temp = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
     const QStorageInfo tempInfo(temp);
     constexpr qint64 kMinFreeBytes = 10LL * 1024 * 1024 * 1024; // 10 GB
-    if (tempInfo.isValid() && tempInfo.bytesAvailable() >= kMinFreeBytes)
-        return temp;
+    if (tempInfo.isValid() && tempInfo.bytesAvailable() >= kMinFreeBytes) {
+        cachedRoot = temp;
+        return cachedRoot;
+    }
 
     QStorageInfo best;
     qint64 bestFree = 0;
@@ -761,10 +783,13 @@ QString youTubeScratchRoot()
 
     if (best.isValid()) {
         const QString dir = best.rootPath() + QStringLiteral("MatrixPlayerCache");
-        if (ensureWritableDirectory(dir))
-            return QDir::cleanPath(dir);
+        if (ensureWritableDirectory(dir)) {
+            cachedRoot = QDir::cleanPath(dir);
+            return cachedRoot;
+        }
     }
-    return temp;
+    cachedRoot = temp;
+    return cachedRoot;
 }
 
 // 无合流格式的视频需要下载后合并；缓存定期清理，避免无限增长。
@@ -1117,6 +1142,14 @@ QString siteFailureMessage(const QString& pageUrl)
 QString restrictedNotice(const QString& pageUrl)
 {
     const QString host = QUrl(pageUrl).host().toLower();
+    // YouTube 的“Sign in to confirm you're not a bot”并不是会员限制，而是要求
+    // 登录态校验：匿名解析被拒，但浏览器里登录后照常能看。这里给出可操作的说明，
+    // 避免用户误以为只能在浏览器播放。
+    if (isYouTubeHost(host)) {
+        return QStringLiteral("该视频需要登录验证：YouTube 拒绝了匿名解析"
+                              "（机器人检查）。可把浏览器导出的 cookies.txt 放到程序目录，"
+                              "或更换代理节点后重试。");
+    }
     if (host.endsWith(QStringLiteral("qq.com"))) {
         return QStringLiteral("该内容需在原平台观看：这是腾讯视频的会员 / 付费剧集，"
                               "第三方播放器拿不到会员线路，请登录腾讯视频观看；"
@@ -1138,7 +1171,7 @@ QNetworkRequest makeRequest(const QUrl& url)
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                                     "MatrixPlayer/1.0.2"));
+                                     "MatrixPlayer/1.0.3"));
     request.setRawHeader("Accept",
                          "text/html,application/xhtml+xml,application/vnd.apple.mpegurl,"
                          "video/*,*/*;q=0.8");
@@ -1349,6 +1382,14 @@ UrlResolver::~UrlResolver()
 {
     cancel();
     stopStream();
+    // 下载进程不跟随播放生命周期：退出时主动结束，避免 QProcess 析构时阻塞。
+    if (m_saveProcess) {
+        QProcess* process = m_saveProcess;
+        m_saveProcess = nullptr;
+        process->disconnect(this);
+        terminateSiteProcess(process);
+        process->deleteLater();
+    }
     if (m_titleProcess) {
         QProcess* process = m_titleProcess;
         m_titleProcess = nullptr;
@@ -1752,9 +1793,13 @@ void UrlResolver::stopStream()
     // 没下完的部分没有播放价值，直接删掉，避免下次误判为完整缓存。
     if (!m_streamPath.isEmpty() && QFileInfo::exists(m_streamPath))
         QFile::remove(m_streamPath);
+    if (!m_streamInfoPath.isEmpty() && QFileInfo::exists(m_streamInfoPath))
+        QFile::remove(m_streamInfoPath);
 
     m_streamPartPath.clear();
     m_streamPath.clear();
+    m_streamInfoPath.clear();
+    m_streamVideoId.clear();
     m_streamErrorBuffer.clear();
     m_streamPageUrl.clear();
     m_streamTitle.clear();
@@ -1779,6 +1824,11 @@ void UrlResolver::fetchEpisodes(const QString& text)
         emit episodesReady(QString(), QString(), QList<Episode>{});
         return;
     }
+
+    // 上一次探测缓存的信息只服务于紧接着的播放解析，新的探测一律作废。
+    m_siteInfoCacheUrl.clear();
+    m_siteInfoCache = QJsonObject();
+    m_siteInfoCacheAtMs = 0;
 
     // 新一次分集探测开始时，丢弃上一次还没回来的补标题请求。
     if (m_biliEpisodesReply) {
@@ -1839,6 +1889,29 @@ void UrlResolver::fetchEpisodes(const QString& text)
         m_episodeTimer->stop();
         m_episodeTimer->deleteLater();
         m_episodeTimer = nullptr;
+    }
+
+    // 已知是单集的页面没有分集结构：直接回一条结果，省掉一次完整的
+    // yt-dlp 提取（PyInstaller 每次启动都要先解压约 30MB，耗时以秒计）。
+    // YouTube / 优酷 / 腾讯单集与 B 站番剧单集都属于这一类；
+    // B 站普通视频仍要探测（可能是多 P），腾讯专辑页与爱奇艺已在上面单独处理。
+    const auto emitSingleEpisode = [this, pageUrl] {
+        Episode episode;
+        episode.number = 1;
+        episode.url = pageUrl;
+        emit episodesReady(pageUrl, QString(), QList<Episode>{episode});
+    };
+    if (isYouTubeUrl(pageUrl) || isYoukuUrl(pageUrl) || isTencentUrl(pageUrl)) {
+        emitSingleEpisode();
+        return;
+    }
+    if (isBilibiliUrl(pageUrl)) {
+        static const QRegularExpression bangumiEpisodeRe(
+            QStringLiteral("^/bangumi/play/ep\\d+"));
+        if (bangumiEpisodeRe.match(QUrl(pageUrl).path()).hasMatch()) {
+            emitSingleEpisode();
+            return;
+        }
     }
 
     const QString program = findYtDlpExecutable();
@@ -1967,6 +2040,14 @@ void UrlResolver::handleEpisodesFinished(QProcess* process)
             episode.title = info.value(QStringLiteral("title")).toString().trimmed();
             episode.url = pageUrl;
             episodes.append(episode);
+        }
+        // 单视频（不是播放列表）的结果里已经带着完整格式列表，紧接着的播放解析
+        // 可以直接复用，省掉一次同样的 yt-dlp 提取。
+        if (entries.isEmpty() &&
+            !info.value(QStringLiteral("formats")).toArray().isEmpty()) {
+            m_siteInfoCacheUrl = pageUrl;
+            m_siteInfoCache = info;
+            m_siteInfoCacheAtMs = QDateTime::currentMSecsSinceEpoch();
         }
     }
 
@@ -2620,6 +2701,19 @@ void UrlResolver::resolveSite(const QString& pageUrl)
         }
     }
 
+    // 分集探测刚跑过同一条链接：结果里的格式列表仍然有效，直接进入播放决策，
+    // 不再为同一份信息启动一次 yt-dlp。超过 20 秒的缓存视为过期（CDN 签名可能失效）。
+    constexpr qint64 kInfoCacheTtlMs = 20000;
+    if (!m_siteInfoCacheUrl.isEmpty() && m_siteInfoCacheUrl == pageUrl &&
+        QDateTime::currentMSecsSinceEpoch() - m_siteInfoCacheAtMs < kInfoCacheTtlMs) {
+        const QJsonObject cached = m_siteInfoCache;
+        m_siteInfoCacheUrl.clear();
+        m_siteInfoCache = QJsonObject();
+        m_siteInfoCacheAtMs = 0;
+        applySiteInfo(cached, pageUrl);
+        return;
+    }
+
     const QString program = findYtDlpExecutable();
     if (program.isEmpty()) {
         m_sitePageUrl.clear();
@@ -2952,7 +3046,13 @@ void UrlResolver::handleSiteInfoFinished(QProcess* process)
         return;
     }
 
-    const QJsonObject info = document.object();
+    applySiteInfo(document.object(), pageUrl);
+}
+
+// yt-dlp 的解析结果 → 播放地址。正常解析与分集探测缓存都走这里，
+// 保证两条入口的行为完全一致。
+void UrlResolver::applySiteInfo(const QJsonObject& info, const QString& pageUrl)
+{
     m_preview.title = info.value(QStringLiteral("title")).toString().trimmed();
     const qint64 durationMs =
         qRound(info.value(QStringLiteral("duration")).toDouble() * 1000.0);
@@ -3049,7 +3149,7 @@ void UrlResolver::handleSiteInfoFinished(QProcess* process)
         emit failed(QStringLiteral("无法获取视频编号，请在原平台观看"));
         return;
     }
-    startSiteStream(pageUrl, videoId, durationMs);
+    startSiteStream(pageUrl, videoId, durationMs, info);
 }
 
 // 多 CDN 探测：并发对每个候选清单发一个 2KB 的 Range 请求，谁先回来用谁。
@@ -3095,16 +3195,20 @@ void UrlResolver::handleMediaProbeFinished(QNetworkReply* reply, const QString& 
 {
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const bool ok = reply->error() == QNetworkReply::NoError && status < 400;
-    if (m_mediaProbing && ok) {
-        const qint64 elapsed = QDateTime::currentMSecsSinceEpoch() - startedMs;
-        if (m_mediaBestMs < 0 || elapsed < m_mediaBestMs) {
-            m_mediaBestMs = elapsed;
-            m_mediaBestUrl = url;
-        }
-    }
     m_mediaProbes.removeAll(reply);
     reply->deleteLater();
-    if (m_mediaProbing && --m_mediaProbesLeft <= 0)
+    if (!m_mediaProbing)
+        return;
+
+    if (ok) {
+        // 谁先回来谁就是最快的，拿到第一个成功结果立刻收尾；
+        // 不必等其余候选（其中一个域名卡住时，之前要白等最多 4.5 秒）。
+        m_mediaBestMs = QDateTime::currentMSecsSinceEpoch() - startedMs;
+        m_mediaBestUrl = url;
+        finishMediaProbe();
+        return;
+    }
+    if (--m_mediaProbesLeft <= 0)
         finishMediaProbe();
 }
 
@@ -3142,7 +3246,7 @@ void UrlResolver::finishMediaProbe()
 // 我们一边把数据落盘成缓存文件，一边通过本地 HTTP 交给 FFmpeg。
 // 缓冲到 1.5MB 左右就开播，不再等整段下载 / 合并完成。
 void UrlResolver::startSiteStream(const QString& pageUrl, const QString& videoId,
-                                  qint64 durationMs)
+                                  qint64 durationMs, const QJsonObject& info)
 {
     const QString program = findYtDlpExecutable();
     const QString ffmpeg = findFfmpegExecutable();
@@ -3177,12 +3281,27 @@ void UrlResolver::startSiteStream(const QString& pageUrl, const QString& videoId
     }
 
     m_streamPageUrl = pageUrl;
+    m_streamVideoId = videoId;
     m_streamTitle = m_preview.title;
     m_streamDurationMs = durationMs;
     m_streamBytes = 0;
     m_streamReadyEmitted = false;
     m_streamLastReportedMb = -1;
     m_streamPath = path;
+    // 有完整解析结果时落盘成 JSON，交给 yt-dlp 的 --load-info-json，
+    // 下载阶段不必再提取一次（一次提取通常要启动并解压整个 yt-dlp）。
+    m_streamInfoPath.clear();
+    if (!info.isEmpty()) {
+        m_streamRetriedWithoutInfo = false;
+        const QString infoPath = siteProcessTempDir() + QLatin1Char('/') + videoId +
+                                 QStringLiteral(".play.info.json");
+        QFile infoFile(infoPath);
+        if (infoFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            infoFile.write(QJsonDocument(info).toJson(QJsonDocument::Compact));
+            infoFile.close();
+            m_streamInfoPath = infoPath;
+        }
+    }
 
     emit statusMessage(QStringLiteral("正在缓冲 %1 视频，稍后自动开始播放…")
                            .arg(siteName(pageUrl)));
@@ -3234,14 +3353,19 @@ void UrlResolver::startSiteStream(const QString& pageUrl, const QString& videoId
         QStringLiteral("--no-warnings"),
         QStringLiteral("--socket-timeout"), QStringLiteral("15"),
         QStringLiteral("--retries"), QStringLiteral("1"),
+        // 分片格式多路并发下载，缩短缓冲到可开播的时间。
+        QStringLiteral("--concurrent-fragments"), QStringLiteral("4"),
         QStringLiteral("--format"), siteFormatSelector(m_maxHeight),
         QStringLiteral("--merge-output-format"),
         QStringLiteral("mkv"),
         QStringLiteral("--ffmpeg-location"), ffmpeg,
         // 输出到管道：yt-dlp 会边下载边把合并结果写到 stdout。
         QStringLiteral("--output"), QStringLiteral("-"),
-        pageUrl,
     };
+    if (!m_streamInfoPath.isEmpty())
+        streamArgs.append(QStringList{QStringLiteral("--load-info-json"), m_streamInfoPath});
+    else
+        streamArgs.append(pageUrl);
     appendCookieArgs(&streamArgs);
     streamArgs.append(proxyArgsFor(pageUrl));
     process->start(program, streamArgs);
@@ -3427,6 +3551,9 @@ void UrlResolver::handleStreamFinished(QProcess* process)
     const bool timedOut = m_siteTimedOut;
     const QString path = m_streamPath;
     const QString pageUrl = m_streamPageUrl;
+    const QString videoId = m_streamVideoId;
+    const QString infoPath = m_streamInfoPath;
+    m_streamInfoPath.clear();
     process->deleteLater();
     m_siteTimedOut = false;
 
@@ -3469,6 +3596,23 @@ void UrlResolver::handleStreamFinished(QProcess* process)
         emit statusMessage(QStringLiteral("缓冲完成，可以拖动进度条了"));
     } else {
         m_streamServer->abort();
+        // --load-info-json 不可用或结果结构不兼容时，回退到页面地址重新解析一次，
+        // 避免为了省一次提取反而播不出来。
+        if (!m_streamReadyEmitted && m_streamBytes == 0 && !timedOut &&
+            !infoPath.isEmpty() && !m_streamRetriedWithoutInfo &&
+            !looksRestrictedError(m_streamErrorBuffer)) {
+            m_streamRetriedWithoutInfo = true;
+            if (QFileInfo::exists(infoPath))
+                QFile::remove(infoPath);
+            m_streamPageUrl.clear();
+            m_streamVideoId.clear();
+            m_streamTitle.clear();
+            m_streamPath.clear();
+            m_streamErrorBuffer.clear();
+            emit statusMessage(QStringLiteral("正在改用页面地址重新解析…"));
+            startSiteStream(pageUrl, videoId, m_streamDurationMs);
+            return;
+        }
         if (!m_streamReadyEmitted) {
             if (timedOut)
                 emit failed(QStringLiteral("视频缓冲超时，请在原平台观看或稍后重试"));
@@ -3489,9 +3633,12 @@ void UrlResolver::handleStreamFinished(QProcess* process)
     }
 
     m_streamPageUrl.clear();
+    m_streamVideoId.clear();
     m_streamTitle.clear();
     m_streamPath.clear();
     m_streamErrorBuffer.clear();
+    if (!infoPath.isEmpty() && QFileInfo::exists(infoPath))
+        QFile::remove(infoPath);
 }
 
 // 下载：不经过播放管线，直接让 yt-dlp 把合并结果写到用户选定的文件。
@@ -3574,7 +3721,13 @@ void UrlResolver::saveMedia(const QString& pageUrl, const QString& targetPath, i
                  : QStringLiteral("bv*[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b"));
     args << pageUrl;
     appendCookieArgs(&args);
-    args.append(proxyArgsFor(pageUrl));
+    // 下载不能为了探测代理卡住主窗口：优先用播放解析阶段已经验证过的出口，
+    // 其次读取探测缓存；都没有就直连（用户先播放一次即可完成代理探测）。
+    if (isYouTubeHost(QUrl(pageUrl).host())) {
+        const QString proxy = !m_mediaProxy.isEmpty() ? m_mediaProxy : cachedOutboundProxy();
+        if (!proxy.isEmpty())
+            args << QStringLiteral("--proxy") << proxy;
+    }
     process->start(program, args);
 }
 

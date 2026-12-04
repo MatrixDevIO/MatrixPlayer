@@ -386,12 +386,12 @@ cmake --build build --target deploy
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ```
 
-流程：构建并部署 `dist\MatrixPlayer` → 构建 Qt 自绘安装器并 windeployqt → 用 NSIS 生成 `dist\MatrixPlayer-Setup-1.0.2.exe`。
+流程：构建并部署 `dist\MatrixPlayer` → 构建 Qt 自绘安装器并 windeployqt → 用 NSIS 生成 `dist\MatrixPlayer-Setup-1.0.3.exe`。
 
-- 安装界面完全自绘：暗色面板、圆角、自绘标题栏与按钮；单页布局，包含品牌 Logo、产品简介、自动轮播的功能展示、安装目录选择与居中的「立即安装」按钮，安装过程中显示「取消安装」，成功后自动关闭。
+- 安装界面完全自绘：暗色面板、圆角、自绘标题栏与按钮；单页布局，包含品牌 Logo、产品简介、自动轮播的功能展示、安装目录选择与居中的「立即安装」按钮。安装过程中显示「取消安装」；完成后进入成功页，显示成功图标与「恭喜你，安装完成」，默认勾选「立即启动」，点「完成」时按勾选状态启动播放器或直接关闭窗口。
 - 默认安装目录 `$PROGRAMFILES64\MatrixPlayer`；普通用户权限不足时回退到 `$LOCALAPPDATA\MatrixPlayer`，显式 `/D=` 指定其他目录时保持用户选择。
 - 创建桌面与开始菜单快捷方式，附带卸载程序。
-- 支持静默安装：`MatrixPlayer-Setup-1.0.2.exe /S`（可加 `/D=目标目录`）。
+- 支持静默安装：`MatrixPlayer-Setup-1.0.3.exe /S`（可加 `/D=目标目录`）。
 
 ## 打包注意事项
 

@@ -26,6 +26,17 @@ public:
     bool open(const QString& path, std::string* error);
     void close();
 
+    // 网络输入（http/https）的打开与探测会阻塞若干秒到几十秒，不能放在 UI
+    // 线程。这里把阻塞部分拆成两步：后台线程调用 openInputBlocking() 得到
+    // AVFormatContext（cancel 置位时通过 FFmpeg 中断回调尽快退出），再由
+    // 主线程调用 adoptInput() 接管并建立播放队列。
+    static AVFormatContext* openInputBlocking(const QString& path,
+                                              const std::atomic<bool>* cancel,
+                                              std::string* error);
+    bool adoptInput(AVFormatContext* fmt, const QString& path,
+                    std::string* error);
+    static void closeInput(AVFormatContext*& fmt);
+
     // 网络地址需要走的 HTTP 代理（如 http://127.0.0.1:7890）。
     // YouTube 的 CDN 地址带出口 IP 签名，必须与解析时用同一个代理，否则 5xx。
     static void setHttpProxy(const QString& proxy);
@@ -109,4 +120,7 @@ private:
     // 本地 HLS 清单：分片层面的偶发错误可以重试，不能立刻当作播放结束。
     bool m_hlsSource = false;
     int m_transientRetries = 0;
+    // 停止播放时通过 FFmpeg 中断回调唤醒阻塞在网络读上的读线程，
+    // 避免切换视频 / 退出时卡在 rw_timeout 上。
+    std::atomic<bool> m_ioCancel{false};
 };

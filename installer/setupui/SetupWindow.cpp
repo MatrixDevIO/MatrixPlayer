@@ -12,7 +12,9 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QProcess>
 #include <QRectF>
+#include <QStackedWidget>
 #include <QStringList>
 #include <QTimer>
 #include <QVariantAnimation>
@@ -410,7 +412,10 @@ void SetupWindow::buildUi()
     auto* titleBar = new SetupTitleBar(this, m_shell);
     rootLayout->addWidget(titleBar);
 
-    auto* page = new QWidget(m_shell);
+    m_stack = new QStackedWidget(m_shell);
+    m_stack->setStyleSheet(QStringLiteral("background:transparent;"));
+
+    auto* page = new QWidget(m_stack);
     page->setAttribute(Qt::WA_NoSystemBackground);
 
     auto* layout = new QVBoxLayout(page);
@@ -499,11 +504,65 @@ void SetupWindow::buildUi()
     layout->addLayout(footer);
     layout->addStretch(1);
 
-    rootLayout->addWidget(page, 1);
+    m_stack->addWidget(page);
+    m_stack->addWidget(createSuccessPage());
+    rootLayout->addWidget(m_stack, 1);
 
     connect(m_browseButton, &QAbstractButton::clicked, this, &SetupWindow::browseDirectory);
     connect(m_cancelButton, &QAbstractButton::clicked, this, &SetupWindow::cancelInstall);
-    connect(m_installButton, &QAbstractButton::clicked, this, &SetupWindow::startInstall);
+    connect(m_installButton, &QAbstractButton::clicked, this, &SetupWindow::onPrimaryAction);
+}
+
+QWidget* SetupWindow::createSuccessPage()
+{
+    auto* page = new QWidget;
+    page->setAttribute(Qt::WA_NoSystemBackground);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(46, 26, 46, 20);
+    layout->setSpacing(0);
+
+    layout->addStretch(1);
+
+    auto* check = new QLabel(QStringLiteral("✓"), page);
+    check->setFixedSize(84, 84);
+    check->setAlignment(Qt::AlignCenter);
+    check->setStyleSheet(QStringLiteral(
+        "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #9B7BFF,stop:1 #35CFFF);"
+        "border-radius:42px;color:#FFFFFF;font-size:42px;font-weight:700;"));
+    layout->addWidget(check, 0, Qt::AlignHCenter);
+
+    layout->addSpacing(18);
+
+    auto* doneLabel = makeLabel(QStringLiteral("恭喜你，安装完成"),
+                                QStringLiteral("color:#F2F5FB;font-size:20px;"
+                                               "font-weight:700;background:transparent;"),
+                                page);
+    doneLabel->setAlignment(Qt::AlignHCenter);
+    layout->addWidget(doneLabel);
+
+    layout->addSpacing(16);
+
+    auto* launchCheck = new CheckRow(QStringLiteral("立即启动"), page);
+    layout->addWidget(launchCheck, 0, Qt::AlignHCenter);
+
+    layout->addStretch(1);
+
+    auto* footer = new QHBoxLayout;
+    footer->setContentsMargins(0, 0, 0, 0);
+    footer->setSpacing(10);
+    footer->addStretch(1);
+    auto* doneButton = new FlatButton(QStringLiteral("完成"), FlatButton::Role::Primary, page);
+    footer->addWidget(doneButton);
+    footer->addStretch(1);
+    layout->addLayout(footer);
+
+    connect(doneButton, &QAbstractButton::clicked, this, [this, launchCheck] {
+        if (launchCheck->isChecked())
+            launchInstalledApp();
+        close();
+    });
+    return page;
 }
 
 void SetupWindow::browseDirectory()
@@ -523,7 +582,7 @@ void SetupWindow::startInstallNow()
 
 void SetupWindow::startInstall()
 {
-    if (m_installing)
+    if (m_installing || m_completed)
         return;
 
     QString dir = m_dirEdit->text().trimmed();
@@ -553,6 +612,15 @@ void SetupWindow::cancelInstall()
     m_worker->cancel();
 }
 
+void SetupWindow::onPrimaryAction()
+{
+    if (m_completed) {
+        close();
+        return;
+    }
+    startInstall();
+}
+
 void SetupWindow::setBusy(bool busy)
 {
     m_selector->setEnabled(!busy);
@@ -577,17 +645,30 @@ void SetupWindow::showInstallError(const QString& message)
     m_error->show();
 }
 
+void SetupWindow::showInstallSuccess()
+{
+    m_installing = false;
+    m_completed = true;
+    m_error->hide();
+    m_stack->setCurrentIndex(1);
+}
+
+void SetupWindow::launchInstalledApp()
+{
+    const QString exe = m_targetDir + QStringLiteral("/MatrixPlayer.exe");
+    if (QFileInfo::exists(exe))
+        QProcess::startDetached(exe, QStringList());
+}
+
 void SetupWindow::onInstallFinished(int exitCode)
 {
     if (!m_installing)
         return;
 
-    if (exitCode == 0) {
-        m_installing = false;
-        close();
-    } else {
+    if (exitCode == 0)
+        showInstallSuccess();
+    else
         showInstallError(QStringLiteral("安装程序返回错误码 %1，请重试。").arg(exitCode));
-    }
 }
 
 void SetupWindow::requestClose()

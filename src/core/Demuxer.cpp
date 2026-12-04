@@ -49,6 +49,46 @@ void restoreProxyEnvironment()
     delete g_savedProxyEnv;
     g_savedProxyEnv = nullptr;
 }
+
+struct PathKind {
+    bool network = false;
+    bool localStream = false;
+    bool hls = false;
+    bool localPlaylist = false;
+};
+
+PathKind analyzePath(const QString& path)
+{
+    PathKind kind;
+    const QString lowerPath = path.toLower();
+    kind.network = lowerPath.startsWith(QStringLiteral("http://")) ||
+                   lowerPath.startsWith(QStringLiteral("https://"));
+    // 边下边播的本地管道：不能重连（会从流开头重发，导致数据错位），
+    // 也不能把读超时设得太短（等待下载属于正常阻塞）。同时压缩探测长度，
+    // 让第一帧尽快出来。
+    kind.localStream = lowerPath.startsWith(QStringLiteral("http://127.0.0.1:")) ||
+                       lowerPath.startsWith(QStringLiteral("http://localhost:")) ||
+                       lowerPath.startsWith(QStringLiteral("http://[::1]:"));
+
+    // HLS 清单：本地 .m3u8 / .m3u 与 http(s) 链接都交给 HLS 解封装。
+    QString suffixPath = lowerPath;
+    const int queryPos = suffixPath.indexOf(QLatin1Char('?'));
+    if (queryPos >= 0)
+        suffixPath.truncate(queryPos);
+    const int fragmentPos = suffixPath.indexOf(QLatin1Char('#'));
+    if (fragmentPos >= 0)
+        suffixPath.truncate(fragmentPos);
+    kind.hls = suffixPath.endsWith(QStringLiteral(".m3u8")) ||
+               suffixPath.endsWith(QStringLiteral(".m3u"));
+    kind.localPlaylist = kind.hls && !kind.network;
+    return kind;
+}
+
+int interruptCallback(void* opaque)
+{
+    const auto* cancel = static_cast<const std::atomic<bool>*>(opaque);
+    return cancel && cancel->load() ? 1 : 0;
+}
 }
 
 void Demuxer::setHttpProxy(const QString& proxy)
@@ -67,54 +107,42 @@ bool Demuxer::open(const QString& path, std::string* error)
 {
     close();
 
-    AVFormatContext* fmt = nullptr;
+    AVFormatContext* fmt = openInputBlocking(path, nullptr, error);
+    if (!fmt)
+        return false;
+    return adoptInput(fmt, path, error);
+}
+
+AVFormatContext* Demuxer::openInputBlocking(const QString& path,
+                                            const std::atomic<bool>* cancel,
+                                            std::string* error)
+{
+    const PathKind kind = analyzePath(path);
     const QByteArray utf8Path = path.toUtf8();
 
     // 网络地址：开启 HTTP 重连与超时，交给 FFmpeg 协议栈处理缓冲与断线恢复。
-    AVDictionary* options = nullptr;
-    const QString lowerPath = path.toLower();
-    const bool network = lowerPath.startsWith(QStringLiteral("http://")) ||
-                         lowerPath.startsWith(QStringLiteral("https://"));
-    // 边下边播的本地管道：不能重连（会从流开头重发，导致数据错位），
-    // 也不能把读超时设得太短（等待下载属于正常阻塞）。同时压缩探测长度，
-    // 让第一帧尽快出来。
-    const bool localStream = lowerPath.startsWith(QStringLiteral("http://127.0.0.1:")) ||
-                             lowerPath.startsWith(QStringLiteral("http://localhost:")) ||
-                             lowerPath.startsWith(QStringLiteral("http://[::1]:"));
-    // HLS 清单：本地 .m3u8 / .m3u 与 http(s) 链接都交给 HLS 解封装。
     // 清单本身与分片、密钥可能分别来自 file / http / https，按白名单放行。
-    QString suffixPath = lowerPath;
-    const int queryPos = suffixPath.indexOf(QLatin1Char('?'));
-    if (queryPos >= 0)
-        suffixPath.truncate(queryPos);
-    const int fragmentPos = suffixPath.indexOf(QLatin1Char('#'));
-    if (fragmentPos >= 0)
-        suffixPath.truncate(fragmentPos);
-    const bool hlsSource = suffixPath.endsWith(QStringLiteral(".m3u8")) ||
-                           suffixPath.endsWith(QStringLiteral(".m3u"));
-    const bool localPlaylist = hlsSource && !network;
-    m_hlsSource = hlsSource;
-    m_transientRetries = 0;
-    if (hlsSource) {
+    AVDictionary* options = nullptr;
+    if (kind.hls) {
         av_dict_set(&options, "protocol_whitelist",
                     "file,http,https,tcp,tls,crypto,httpproxy", 0);
         // 网络 HLS 的探测数据要真的从 CDN 下回来：腾讯等站点在慢速节点上
         // 一个分片只能跑到几十 KB/s，默认探测量会让首帧等上几十秒。
         // 这里压到 512KB / 2 秒，够识别容器与编码，又能明显缩短开播等待。
-        if (network) {
+        if (kind.network) {
             av_dict_set(&options, "probesize", "524288", 0);
             av_dict_set(&options, "analyzeduration", "2000000", 0);
             av_dict_set(&options, "max_analyze_duration", "2000000", 0);
         }
         // 本地清单的分片只接受直连，临时摘掉进程里的代理环境变量。
-        if (localPlaylist)
+        if (kind.localPlaylist)
             suspendProxyEnvironment();
     }
-    if (localStream) {
+    if (kind.localStream) {
         av_dict_set(&options, "rw_timeout", "60000000", 0);
         av_dict_set(&options, "probesize", "524288", 0);
         av_dict_set(&options, "analyzeduration", "1000000", 0);
-    } else if (network) {
+    } else if (kind.network) {
         av_dict_set(&options, "reconnect", "1", 0);
         av_dict_set(&options, "reconnect_streamed", "1", 0);
         av_dict_set(&options, "reconnect_delay_max", "4", 0);
@@ -138,12 +166,27 @@ bool Demuxer::open(const QString& path, std::string* error)
         }
     }
 
+    AVFormatContext* fmt = nullptr;
+    if (cancel) {
+        // 预分配上下文才能挂上中断回调：取消后 avformat_open_input /
+        // avformat_find_stream_info 里的阻塞网络读写会尽快返回。
+        fmt = avformat_alloc_context();
+        if (!fmt) {
+            av_dict_free(&options);
+            if (error)
+                *error = "无法分配媒体上下文";
+            return nullptr;
+        }
+        fmt->interrupt_callback.callback = &interruptCallback;
+        fmt->interrupt_callback.opaque = const_cast<std::atomic<bool>*>(cancel);
+    }
+
     int ret = avformat_open_input(&fmt, utf8Path.constData(), nullptr, &options);
     av_dict_free(&options);
     if (ret < 0) {
         if (error)
             *error = "无法打开媒体: " + FFmpegUtils::errorString(ret);
-        return false;
+        return nullptr;
     }
 
     ret = avformat_find_stream_info(fmt, nullptr);
@@ -151,11 +194,28 @@ bool Demuxer::open(const QString& path, std::string* error)
         if (error)
             *error = "无法读取媒体信息: " + FFmpegUtils::errorString(ret);
         avformat_close_input(&fmt);
-        return false;
+        return nullptr;
     }
+    return fmt;
+}
 
+bool Demuxer::adoptInput(AVFormatContext* fmt, const QString& path, std::string* error)
+{
+    if (!fmt)
+        return false;
+    if (m_fmt)
+        close();
+
+    const PathKind kind = analyzePath(path);
     m_fmt = fmt;
     m_path = path;
+    m_hlsSource = kind.hls;
+    m_transientRetries = 0;
+    // 打开阶段的中断回调属于后台线程；接管后改指向本对象自己的标志，
+    // 播放期停止 / 析构时可中断阻塞中的网络读，也避免悬空指针。
+    m_ioCancel.store(false);
+    m_fmt->interrupt_callback.callback = &interruptCallback;
+    m_fmt->interrupt_callback.opaque = &m_ioCancel;
 
     m_videoIndex = av_find_best_stream(m_fmt, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     const int bestAudio = av_find_best_stream(m_fmt, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
@@ -214,6 +274,12 @@ bool Demuxer::open(const QString& path, std::string* error)
     return true;
 }
 
+void Demuxer::closeInput(AVFormatContext*& fmt)
+{
+    if (fmt)
+        avformat_close_input(&fmt);
+}
+
 bool Demuxer::isSeekable() const
 {
     if (!m_fmt || m_duration <= 0.0)
@@ -248,6 +314,8 @@ void Demuxer::start()
     if (!m_fmt || m_running.load())
         return;
 
+    m_ioCancel.store(false);
+
     if (m_videoQueue)
         m_videoQueue->reset();
     if (m_audioQueue)
@@ -260,7 +328,11 @@ void Demuxer::start()
 
 void Demuxer::stop()
 {
-    if (!m_running.exchange(false)) {
+    const bool wasRunning = m_running.exchange(false);
+    // 中断可能正阻塞在网络读上的读线程，否则 join 要等 rw_timeout。
+    m_ioCancel.store(true);
+
+    if (!wasRunning) {
         if (m_videoQueue)
             m_videoQueue->abort();
         if (m_audioQueue)

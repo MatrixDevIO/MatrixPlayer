@@ -5,6 +5,7 @@
 
 class QLabel;
 class QLineEdit;
+class QStackedWidget;
 
 class FlatButton;
 class InstallWorker;
@@ -28,19 +29,24 @@ protected:
 
 private:
     void buildUi();
+    QWidget* createSuccessPage();
     void browseDirectory();
     void startInstall();
     void beginInstall();
     void cancelInstall();
+    void onPrimaryAction();
     void setBusy(bool busy);
     void showInstallError(const QString& message);
+    void showInstallSuccess();
     void onInstallFinished(int exitCode);
+    void launchInstalledApp();
 
     QString m_payloadExe;
     QString m_targetDir;
     QString m_defaultDir;
 
     QWidget* m_shell = nullptr;
+    QStackedWidget* m_stack = nullptr;
     QWidget* m_selector = nullptr;
     QLineEdit* m_dirEdit = nullptr;
     FlatButton* m_browseButton = nullptr;
@@ -52,4 +58,5 @@ private:
 
     InstallWorker* m_worker = nullptr;
     bool m_installing = false;
+    bool m_completed = false;
 };

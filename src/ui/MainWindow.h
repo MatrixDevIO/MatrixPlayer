@@ -9,6 +9,9 @@
 #include <QMainWindow>
 #include <QString>
 
+#include <atomic>
+#include <memory>
+
 class ControlBar;
 class EmptyState;
 class IconButton;
@@ -28,6 +31,7 @@ class QSystemTrayIcon;
 class QAction;
 class QShowEvent;
 class QVBoxLayout;
+class QThreadPool;
 class UrlResolver;
 class TorrentEngine;
 
@@ -110,10 +114,14 @@ private:
     void playNext();
     void playPrevious();
     void stopPlayback();
+    void stopPlaybackInternal(bool keepReplayMedia);
+    bool replayCurrentMedia();
     void togglePlayPause();
     void seekRelative(qint64 deltaMs);
     // 下载当前视频：站点 / 直链交给 yt-dlp，本地文件直接另存一份。
     void downloadCurrentMedia();
+    // 本地文件另存：复制放到后台线程，避免大文件拷贝时主窗口卡死。
+    void startLocalFileCopy(const QString& source, const QString& target);
     void downloadEpisodes(const QList<UrlResolver::Episode>& episodes);
     void startNextEpisodeDownload();
 
@@ -200,6 +208,19 @@ private:
     QString m_directEpisodeTitle;
     // 当前正在播放的显示标题（切到本地缓存重开时用来还原）。
     QString m_currentMediaTitle;
+    // 自然播放结束后保留「当前视频」，点播放按钮可直接重播；主动停止时清空。
+    struct ReplayMedia {
+        int playlistIndex = -1;
+        QString path;
+        QString title;
+        QString episodeUrl;
+        QString episodeTitle;
+        bool isValid() const {
+            return playlistIndex >= 0 || !path.isEmpty() || !episodeUrl.isEmpty();
+        }
+        void clear() { *this = ReplayMedia{}; }
+    };
+    ReplayMedia m_replayMedia;
     // 边下边播的容器没有总时长，解析阶段拿到的时长在 open 前交给引擎。
     qint64 m_pendingDurationMs = 0;
     // 当前播放的是不是“边下边播”的本地管道（缓冲完成后可换成本地文件拖动）。
@@ -223,6 +244,10 @@ private:
     int m_batchDownloadFailures = 0;
     QString m_batchDownloadFirstError;
     bool m_batchDownloadActive = false;
+    // 本地文件另存：后台复制任务与取消标记（主窗口关闭时用来尽快退出）。
+    QThreadPool* m_localCopyPool = nullptr;
+    std::shared_ptr<std::atomic_bool> m_localCopyCancel;
+    bool m_localCopyActive = false;
     // 清晰度：0 = 自动（480p 以内），>0 = 指定高度，-1 = 最高画质。
     int m_videoQuality = 0;
     qint64 m_qualitySeekMs = -1;

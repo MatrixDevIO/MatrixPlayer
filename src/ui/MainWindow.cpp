@@ -67,7 +67,9 @@
 #include <QSlider>
 #include <QStandardPaths>
 #include <QRegularExpression>
+#include <QRunnable>
 #include <QSystemTrayIcon>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -79,6 +81,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #define NOMINMAX
@@ -245,6 +248,122 @@ void logPlaylistDebug(const QString& message){
 }
 
 } // namespace
+
+// 本地「下载」= 另存一份副本。大文件在 UI 线程里直接 QFile::copy 会把窗口卡死，
+// 这里放到独立线程池中按块复制，进度通过事件队列回到主线程刷新提示。
+class FileCopyTask : public QRunnable {
+public:
+    FileCopyTask(QObject* context, const QString& source, const QString& target,
+                 std::shared_ptr<std::atomic_bool> cancel)
+        : m_context(context)
+        , m_source(source)
+        , m_target(target)
+        , m_cancel(std::move(cancel))
+    {
+        setAutoDelete(true);
+    }
+
+    void setProgressCallback(std::function<void(int)> callback)
+    {
+        m_progress = std::move(callback);
+    }
+
+    void setFinishedCallback(std::function<void(bool, const QString&)> callback)
+    {
+        m_finished = std::move(callback);
+    }
+
+    void run() override
+    {
+        QFile input(m_source);
+        if (!input.open(QIODevice::ReadOnly)) {
+            finish(false, QStringLiteral("无法读取源文件，请检查文件是否被占用"));
+            return;
+        }
+        // 覆盖前先删掉旧文件：复制失败时不会留下半新半旧的残留。
+        if (QFileInfo::exists(m_target) && !QFile::remove(m_target)) {
+            finish(false, QStringLiteral("无法覆盖目标文件，请换一个位置"));
+            return;
+        }
+        QFile output(m_target);
+        if (!output.open(QIODevice::WriteOnly)) {
+            finish(false, QStringLiteral("无法写入目标文件，请检查目录权限"));
+            return;
+        }
+
+        const qint64 total = input.size();
+        QByteArray buffer(1024 * 1024, '\0');
+        qint64 copied = 0;
+        int lastPercent = -2;
+        QString error;
+        while (!m_cancel->load()) {
+            const qint64 read = input.read(buffer.data(), buffer.size());
+            if (read < 0) {
+                error = QStringLiteral("读取源文件失败");
+                break;
+            }
+            if (read == 0)
+                break;
+            if (output.write(buffer.constData(), read) != read) {
+                error = QStringLiteral("写入目标文件失败，请检查磁盘空间");
+                break;
+            }
+            copied += read;
+            const int percent =
+                total > 0 ? static_cast<int>(std::min<qint64>(100, copied * 100 / total)) : -1;
+            if (percent != lastPercent) {
+                lastPercent = percent;
+                postProgress(percent);
+            }
+        }
+        output.close();
+        input.close();
+
+        if (m_cancel->load()) {
+            QFile::remove(m_target);
+            finish(false, QStringLiteral("已取消复制"));
+            return;
+        }
+        if (!error.isEmpty()) {
+            QFile::remove(m_target);
+            finish(false, error);
+            return;
+        }
+        finish(true, QString());
+    }
+
+private:
+    void postProgress(int percent)
+    {
+        auto callback = m_progress;
+        QMetaObject::invokeMethod(
+            m_context,
+            [callback, percent] {
+                if (callback)
+                    callback(percent);
+            },
+            Qt::QueuedConnection);
+    }
+
+    void finish(bool ok, const QString& message)
+    {
+        auto callback = m_finished;
+        QMetaObject::invokeMethod(
+            m_context,
+            [callback, ok, message] {
+                if (callback)
+                    callback(ok, message);
+            },
+            Qt::QueuedConnection);
+    }
+
+    QObject* m_context = nullptr;
+    QString m_source;
+    QString m_target;
+    std::shared_ptr<std::atomic_bool> m_cancel;
+    std::function<void(int)> m_progress;
+    std::function<void(bool, const QString&)> m_finished;
+};
 
 // 定义在后面，构造函数里的解析回调需要提前声明。
 bool isHlsPlaylistPath(const QString& path);
@@ -573,6 +692,11 @@ MainWindow::~MainWindow()
 #ifdef Q_OS_WIN
     UnregisterHotKey(reinterpret_cast<HWND>(winId()), WallpaperHotkeyId);
 #endif
+    // 关闭窗口时让正在复制的本地文件尽快停下，避免线程池析构时卡住退出。
+    if (m_localCopyCancel)
+        m_localCopyCancel->store(true);
+    if (m_localCopyPool)
+        m_localCopyPool->waitForDone(3000);
     qApp->removeEventFilter(this);
 }
 
@@ -769,6 +893,7 @@ void MainWindow::buildUi()
             stopPlayback();
         m_playlistModel.clear();
         m_playlistModel.setCurrentIndex(-1);
+        m_replayMedia.clear();
         updatePlaylistUi();
         showToast(QStringLiteral("播放列表已清空"));
     });
@@ -1080,6 +1205,11 @@ void MainWindow::restoreSettings()
     m_playlistModel.setFiles(files);
     m_playlistModel.setCurrentIndex(
         settings.value(QStringLiteral("playlist/current"), -1).toInt());
+    // 记住上次的当前视频：点播放按钮可直接续播，而不是弹打开文件对话框。
+    if (m_playlistModel.currentIndex() >= 0 &&
+        m_playlistModel.currentIndex() < m_playlistModel.count()) {
+        m_replayMedia.playlistIndex = m_playlistModel.currentIndex();
+    }
 
     m_titleBar->setMaximized(m_windowState == WindowState::Maximized || isMaximized());
     showControls();
@@ -1141,6 +1271,7 @@ void MainWindow::playTorrent(const QString& source, int fileIndex)
 {
     if (!m_torrent || source.trimmed().isEmpty())
         return;
+    m_replayMedia.clear();
     const QString trimmed = source.trimmed();
     logPlaylistDebug(QStringLiteral("playTorrent source=%1 fileIndex=%2")
                          .arg(trimmed)
@@ -1187,6 +1318,7 @@ void MainWindow::playTorrentFile(const QString& token, const QString& title)
     if (!m_torrent || source.isEmpty())
         return;
 
+    m_replayMedia.clear();
     // 点的是另一个种子分组：重新读取那个种子，不能在当前会话上 selectFile。
     if (!m_torrent->isActive() || source != m_torrentSource) {
         playTorrent(source, fileIndex);
@@ -1500,7 +1632,7 @@ void MainWindow::handleSiteEpisodes(const QString& pageUrl, const QString& playl
         logPlaylistDebug(QStringLiteral("handleSiteEpisodes(expand,no-extra) -> play index=%1 target=%2")
                              .arg(index)
                              .arg(target));
-        showToast(QStringLiteral("没有更多剧集，直接播放"));
+        showToast(QStringLiteral("开始播放"));
         resolveAndPlaySite(target, episode.title);
         return;
     }
@@ -1568,6 +1700,7 @@ void MainWindow::resolveAndPlaySite(const QString& pageUrl, const QString& title
 {
     if (!m_urlResolver)
         return;
+    m_replayMedia.clear();
     if (!title.isEmpty())
         storeSiteTitle(pageUrl, title);
     m_urlResolver->setMaxHeight(m_videoQuality);
@@ -1690,6 +1823,7 @@ void MainWindow::playDirectEpisode(const QString& pageUrl, const QString& title)
     if (pageUrl.isEmpty() || !m_urlResolver)
         return;
 
+    m_replayMedia.clear();
     m_directEpisodeUrl = pageUrl;
     m_directEpisodeTitle = title;
     m_directEpisodePlay = true;
@@ -2151,6 +2285,7 @@ void MainWindow::playIndex(int index)
     if (index < 0 || index >= m_playlistModel.count())
         return;
 
+    m_replayMedia.clear();
     const QString path = m_playlistModel.fileAt(index);
     // 列表里的磁力/种子条目：重新读取元数据并按默认文件播放。
     if (TorrentEngine::looksLikeTorrent(path)) {
@@ -2286,6 +2421,7 @@ void MainWindow::playResolved(int index, const QString& path)
 
 void MainWindow::playDirect(const QString& path, const QString& title)
 {
+    m_replayMedia.clear();
     // HLS 清单等「不进播放列表」的媒体：直接开播，不设置列表 currentIndex，
     // 播完也不要自动跳到列表里的下一集。
     // 切到别的直链时先把还在跑的种子停掉（种子自己的流地址除外）。
@@ -2382,8 +2518,28 @@ void MainWindow::playPrevious()
 
 void MainWindow::stopPlayback()
 {
-    if (!m_engine.hasMedia() && !(m_torrent && m_torrent->isActive()))
+    stopPlaybackInternal(false);
+}
+
+void MainWindow::stopPlaybackInternal(bool keepReplayMedia)
+{
+    if (!m_engine.hasMedia() && !(m_torrent && m_torrent->isActive())) {
+        if (!keepReplayMedia)
+            m_replayMedia.clear();
         return;
+    }
+    if (keepReplayMedia) {
+        // 记录当前视频，播放按钮可直接重播，而不是弹出打开文件对话框。
+        ReplayMedia replay;
+        replay.playlistIndex = m_directPlayback ? -1 : m_playlistModel.currentIndex();
+        replay.path = m_engine.mediaPath();
+        replay.title = m_currentMediaTitle;
+        replay.episodeUrl = m_directEpisodeUrl;
+        replay.episodeTitle = m_directEpisodeTitle;
+        m_replayMedia = replay;
+    } else {
+        m_replayMedia.clear();
+    }
     saveProgress();
     if (m_torrent)
         m_torrent->stop();
@@ -2419,7 +2575,7 @@ void MainWindow::downloadCurrentMedia()
 {
     if (!m_urlResolver)
         return;
-    if (m_batchDownloadActive || m_urlResolver->isSaving()) {
+    if (m_batchDownloadActive || m_localCopyActive || m_urlResolver->isSaving()) {
         showToast(QStringLiteral("已有下载任务在进行，请等它结束"));
         return;
     }
@@ -2470,18 +2626,7 @@ void MainWindow::downloadCurrentMedia()
             showToast(QStringLiteral("源文件和目标文件是同一个"));
             return;
         }
-        if (QFile::exists(target) && !QFile::remove(target)) {
-            showToast(QStringLiteral("无法覆盖目标文件，请换一个位置"));
-            return;
-        }
-        if (!QFile::copy(source, target)) {
-            showToast(QStringLiteral("复制失败，请检查目标目录权限"));
-            return;
-        }
-        m_toast->showMessage(
-            QStringLiteral("已保存到 %1")
-                .arg(QDir::toNativeSeparators(QFileInfo(target).absoluteFilePath())),
-            8000);
+        startLocalFileCopy(source, target);
         return;
     }
 
@@ -2489,11 +2634,46 @@ void MainWindow::downloadCurrentMedia()
     m_urlResolver->saveMedia(source, target, m_videoQuality);
 }
 
+// 本地文件另存为副本。复制在后台线程完成，主窗口保持可交互。
+void MainWindow::startLocalFileCopy(const QString& source, const QString& target)
+{
+    if (!m_localCopyPool) {
+        m_localCopyPool = new QThreadPool(this);
+        m_localCopyPool->setMaxThreadCount(1);
+    }
+    m_localCopyActive = true;
+    m_localCopyCancel = std::make_shared<std::atomic_bool>(false);
+
+    auto* task = new FileCopyTask(this, source, target, m_localCopyCancel);
+    task->setProgressCallback([this](int percent) {
+        if (!m_localCopyActive)
+            return;
+        if (percent >= 0)
+            m_toast->showMessage(QStringLiteral("正在保存本地视频… %1%").arg(percent), 15000);
+        else
+            m_toast->showMessage(QStringLiteral("正在保存本地视频…"), 15000);
+    });
+    task->setFinishedCallback([this, target](bool ok, const QString& message) {
+        m_localCopyActive = false;
+        m_localCopyCancel.reset();
+        if (!ok) {
+            showToast(QStringLiteral("保存失败：%1").arg(message));
+            return;
+        }
+        m_toast->showMessage(
+            QStringLiteral("已保存到 %1")
+                .arg(QDir::toNativeSeparators(QFileInfo(target).absoluteFilePath())),
+            8000);
+        m_toast->raise();
+    });
+    m_localCopyPool->start(task);
+}
+
 void MainWindow::downloadEpisodes(const QList<UrlResolver::Episode>& episodes)
 {
     if (!m_urlResolver || episodes.isEmpty())
         return;
-    if (m_batchDownloadActive || m_urlResolver->isSaving()) {
+    if (m_batchDownloadActive || m_localCopyActive || m_urlResolver->isSaving()) {
         showToast(QStringLiteral("已有下载任务在进行，请等它结束"));
         return;
     }
@@ -2573,11 +2753,64 @@ void MainWindow::startNextEpisodeDownload()
 
 void MainWindow::togglePlayPause()
 {
-    if (!m_engine.hasMedia()) {
-        openFileDialog();
+    if (m_engine.hasMedia()) {
+        m_engine.togglePlayPause();
         return;
     }
-    m_engine.togglePlayPause();
+    // 没有打开的媒体时，先尝试继续播放当前视频（列表当前项 / 上次播放的媒体），
+    // 只有完全没有内容时才弹出选择文件窗口。
+    if (replayCurrentMedia())
+        return;
+    openFileDialog();
+}
+
+bool MainWindow::replayCurrentMedia()
+{
+    if (!m_replayMedia.isValid())
+        return false;
+
+    // 先复制一份：下面调用的播放函数会清空 m_replayMedia，避免引用到被清掉的内容。
+    const int playlistIndex = m_replayMedia.playlistIndex;
+    const QString path = m_replayMedia.path;
+    const QString title = m_replayMedia.title;
+    const QString episodeUrl = m_replayMedia.episodeUrl;
+    const QString episodeTitle = m_replayMedia.episodeTitle;
+
+    // 种子剧集：按文件索引重新开播（内部会重启种子会话）。
+    QString torrentSource;
+    int torrentIndex = -1;
+    if (!episodeUrl.isEmpty() &&
+        parseTorrentFileToken(episodeUrl, &torrentSource, &torrentIndex)) {
+        playTorrentFile(episodeUrl, episodeTitle);
+        return true;
+    }
+
+    // 站点剧集：重新解析页面后播放，避免使用可能已经过期的流地址。
+    if (!episodeUrl.isEmpty() && UrlResolver::isSupportedSiteUrl(episodeUrl)) {
+        playDirectEpisode(episodeUrl, episodeTitle);
+        return true;
+    }
+
+    // 播放列表里的当前视频：按列表项重新打开，沿用上次保存的播放进度。
+    if (playlistIndex >= 0 && playlistIndex < m_playlistModel.count()) {
+        playIndex(playlistIndex);
+        return true;
+    }
+
+    // 种子边下边播的本地流地址在停止后已失效，重新走种子播放。
+    if (!m_torrentSource.isEmpty() && !path.isEmpty() && path == m_torrentStreamUrl) {
+        playTorrent(m_torrentSource);
+        return true;
+    }
+
+    // 不进播放列表的直接播放（HLS / 直链等）。
+    if (!path.isEmpty() &&
+        (PlaylistManager::isNetworkUrl(path) || QFileInfo::exists(path))) {
+        playDirect(path, title);
+        return true;
+    }
+
+    return false;
 }
 
 void MainWindow::seekRelative(qint64 deltaMs)
@@ -2639,6 +2872,7 @@ void MainWindow::switchToStreamCache(qint64 positionMs)
 
 void MainWindow::handleMediaOpened(const MediaInfo& info)
 {
+    m_replayMedia.clear();
     m_emptyState->hide();
     // 站点解析出的流地址不具备可读文件名，使用解析阶段记录的原视频标题。
     const QString displayTitle =
@@ -3521,6 +3755,7 @@ void MainWindow::showPlaylistItemMenu(int index, const QPoint& globalPos)
         if (m_engine.hasMedia())
             stopPlayback();
         m_playlistModel.clear();
+        m_replayMedia.clear();
         updatePlaylistUi();
     });
     menu.exec(globalPos);
@@ -3676,7 +3911,7 @@ void MainWindow::handlePlaybackFinished()
             return;
         const QImage lastFrame = m_engine.currentFrame();
         const double lastAspect = m_engine.currentAspect();
-        stopPlayback();
+        stopPlaybackInternal(true);
         if (!lastFrame.isNull()) {
             m_emptyState->hide();
             m_video->setFrame(lastFrame, lastAspect);
@@ -3709,7 +3944,7 @@ void MainWindow::handlePlaybackFinished()
     // 播放结束保留最后一帧，避免清空 OpenGL 画面后露出桌面。
     const QImage lastFrame = m_engine.currentFrame();
     const double lastAspect = m_engine.currentAspect();
-    stopPlayback();
+    stopPlaybackInternal(true);
     if (!lastFrame.isNull()) {
         m_emptyState->hide();
         m_video->setFrame(lastFrame, lastAspect);
