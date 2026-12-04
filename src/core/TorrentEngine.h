@@ -141,6 +141,7 @@ private:
     int m_metaPieceCount = 0;
     QList<QByteArray> m_metaPieces;
     int m_metaGot = 0;
+    qint64 m_lastMetadataRetry = 0;
     qint64 m_startedAt = 0;
     qint64 m_lastMetadataNoticeAt = 0;
     qint64 m_lastProgressAt = 0;

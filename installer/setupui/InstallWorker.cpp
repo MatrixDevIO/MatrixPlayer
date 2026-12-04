@@ -22,6 +22,7 @@ InstallWorker::InstallWorker(const QString& payloadExe, QObject* parent)
 
 void InstallWorker::installElevated(const QString& dir)
 {
+    m_cancelled = false;
 #ifdef Q_OS_WIN
     if (m_payloadExe.isEmpty()) {
         emit failed(QStringLiteral("找不到安装程序本体，无法继续安装。"));
@@ -64,6 +65,7 @@ void InstallWorker::installElevated(const QString& dir)
 
 void InstallWorker::installLocal(const QString& dir)
 {
+    m_cancelled = false;
     if (m_payloadExe.isEmpty()) {
         emit failed(QStringLiteral("找不到安装程序本体，无法继续安装。"));
         return;
@@ -88,6 +90,8 @@ void InstallWorker::installLocal(const QString& dir)
     connect(m_local,
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this](int exitCode, QProcess::ExitStatus status) {
+                if (m_cancelled)
+                    return;
                 if (status == QProcess::NormalExit)
                     emit finished(exitCode);
                 else
@@ -95,6 +99,30 @@ void InstallWorker::installLocal(const QString& dir)
             });
 
     m_local->start();
+}
+
+void InstallWorker::cancel()
+{
+    if (m_cancelled)
+        return;
+    m_cancelled = true;
+
+#ifdef Q_OS_WIN
+    if (m_process) {
+        m_pollTimer->stop();
+        TerminateProcess(reinterpret_cast<HANDLE>(m_process), 1);
+        CloseHandle(reinterpret_cast<HANDLE>(m_process));
+        m_process = nullptr;
+    }
+#endif
+
+    if (m_local) {
+        m_local->kill();
+        m_local->deleteLater();
+        m_local = nullptr;
+    }
+
+    emit cancelled();
 }
 
 #ifdef Q_OS_WIN

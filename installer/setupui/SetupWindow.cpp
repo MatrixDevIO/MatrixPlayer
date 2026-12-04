@@ -5,26 +5,25 @@
 #include "ui/BrandLogo.h"
 
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
-#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
-#include <QProcess>
-#include <QStackedWidget>
+#include <QRectF>
+#include <QStringList>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 #include <QWindow>
 
 namespace {
 
-constexpr int Shadow = 18;
+constexpr int Shadow = 28;
 constexpr int PanelRadius = 16;
 constexpr int TitleHeight = 52;
-constexpr int SidebarWidth = 252;
-constexpr int InstalledSizeMb = 238;
 
 QFont uiFont(int pixelSize, QFont::Weight weight = QFont::Normal)
 {
@@ -44,35 +43,165 @@ QLabel* makeLabel(const QString& text, const QString& style, QWidget* parent,
     return label;
 }
 
-QWidget* makeFeatureRow(QWidget* parent, const QString& title, const QString& description)
-{
-    auto* row = new QWidget(parent);
-    row->setAttribute(Qt::WA_NoSystemBackground);
+// 品牌 Logo，复用应用内同一套矢量绘制。
+class LogoBadge : public QWidget {
+public:
+    explicit LogoBadge(QWidget* parent = nullptr)
+        : QWidget(parent)
+    {
+        setFixedSize(56, 56);
+        setAttribute(Qt::WA_NoSystemBackground);
+    }
 
-    auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 5, 0, 0);
-    layout->setSpacing(14);
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        Q_UNUSED(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        BrandLogo::paint(painter, QRectF(rect()), true, 0.35);
+    }
+};
 
-    auto* dot = new QLabel(row);
-    dot->setFixedSize(8, 8);
-    dot->setStyleSheet(QStringLiteral(
-        "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #7C5CFF,stop:1 #35CFFF);"
-        "border-radius:4px;"));
+// 自动轮播的功能介绍卡片，交叉淡入淡出切换。
+class FeatureCarousel : public QWidget {
+public:
+    explicit FeatureCarousel(QWidget* parent = nullptr)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_NoSystemBackground);
+        setFixedHeight(78);
 
-    auto* texts = new QVBoxLayout;
-    texts->setContentsMargins(0, 0, 0, 0);
-    texts->setSpacing(3);
-    texts->addWidget(makeLabel(title, QStringLiteral("color:#E4E9F4;font-size:13px;"
-                                                     "font-weight:600;background:transparent;"),
-                               row));
-    texts->addWidget(makeLabel(description, QStringLiteral("color:#8E98AE;font-size:12px;"
-                                                           "background:transparent;"),
-                               row, true));
+        m_timer = new QTimer(this);
+        m_timer->setInterval(4200);
+        connect(m_timer, &QTimer::timeout, this, &FeatureCarousel::advance);
+        m_timer->start();
 
-    layout->addWidget(dot, 0, Qt::AlignTop);
-    layout->addLayout(texts, 1);
-    return row;
-}
+        m_animation = new QVariantAnimation(this);
+        m_animation->setDuration(450);
+        m_animation->setStartValue(0.0);
+        m_animation->setEndValue(1.0);
+        m_animation->setEasingCurve(QEasingCurve::InOutQuad);
+        connect(m_animation, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant& value) {
+                    m_fade = value.toReal();
+                    update();
+                });
+        connect(m_animation, &QVariantAnimation::finished, this, [this] {
+            m_index = m_next;
+            m_fade = 0.0;
+            update();
+        });
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        Q_UNUSED(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF card = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+
+        if (m_fade <= 0.01) {
+            paintSlide(painter, m_index, 1.0);
+        } else {
+            paintSlide(painter, m_index, 1.0 - m_fade);
+            paintSlide(painter, m_next, m_fade);
+        }
+        paintDots(painter, card);
+    }
+
+private:
+    static int slideCount() { return 3; }
+
+    static QString slideTitle(int index)
+    {
+        static const QStringList titles = {
+            QStringLiteral("硬件解码 · 流畅 4K"),
+            QStringLiteral("字幕与多音轨"),
+            QStringLiteral("动态壁纸 · 倍速播放"),
+        };
+        return titles.at(index % titles.size());
+    }
+
+    static QString slideDescription(int index)
+    {
+        static const QStringList descriptions = {
+            QStringLiteral("全格式解码，D3D11VA 硬件加速，性能不足时自动回退软解。"),
+            QStringLiteral("SRT / ASS 字幕样式可调，MKV 多音轨自由切换。"),
+            QStringLiteral("支持设为动态壁纸，0.25×–4× 倍速保持音画同步，截图保存 PNG。"),
+        };
+        return descriptions.at(index % descriptions.size());
+    }
+
+    void advance()
+    {
+        if (m_animation->state() == QAbstractAnimation::Running)
+            return;
+        m_next = (m_index + 1) % slideCount();
+        m_animation->start();
+    }
+
+    void paintSlide(QPainter& painter, int index, qreal opacity)
+    {
+        painter.save();
+        painter.setOpacity(opacity);
+
+        QLinearGradient dotGradient(20, 15, 26, 21);
+        dotGradient.setColorAt(0.0, QColor(0x9B, 0x7B, 0xFF));
+        dotGradient.setColorAt(1.0, QColor(0x35, 0xCF, 0xFF));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(dotGradient);
+        painter.drawEllipse(QRectF(20, 15, 6, 6));
+
+        painter.setFont(uiFont(13, QFont::DemiBold));
+        painter.setPen(QColor(0xE8, 0xEC, 0xF7));
+        painter.drawText(QRectF(34, 10, width() - 54, 20),
+                         Qt::AlignLeft | Qt::AlignVCenter, slideTitle(index));
+
+        painter.setFont(uiFont(11));
+        painter.setPen(QColor(0x8E, 0x98, 0xAE));
+        painter.drawText(QRectF(34, 31, width() - 54, 22),
+                         Qt::AlignLeft | Qt::AlignTop, slideDescription(index));
+        painter.restore();
+    }
+
+    void paintDots(QPainter& painter, const QRectF& card)
+    {
+        const int active = m_fade > 0.5 ? m_next : m_index;
+        const qreal y = card.bottom() - 11.0;
+        const qreal dotSize = 5.0;
+        const qreal gap = 8.0;
+        const qreal activeWidth = 14.0;
+        const qreal total =
+            activeWidth + (slideCount() - 1) * dotSize + (slideCount() - 1) * gap;
+        qreal x = card.center().x() - total / 2.0;
+
+        painter.setPen(Qt::NoPen);
+        for (int i = 0; i < slideCount(); ++i) {
+            if (i == active) {
+                QLinearGradient gradient(x, y, x + activeWidth, y);
+                gradient.setColorAt(0.0, QColor(0x9B, 0x7B, 0xFF));
+                gradient.setColorAt(1.0, QColor(0x35, 0xCF, 0xFF));
+                painter.setBrush(gradient);
+                painter.drawRoundedRect(QRectF(x, y, activeWidth, dotSize),
+                                        dotSize / 2, dotSize / 2);
+                x += activeWidth + gap;
+            } else {
+                painter.setBrush(QColor(255, 255, 255, 46));
+                painter.drawEllipse(QRectF(x, y, dotSize, dotSize));
+                x += dotSize + gap;
+            }
+        }
+    }
+
+    int m_index = 0;
+    int m_next = 0;
+    qreal m_fade = 0.0;
+    QTimer* m_timer = nullptr;
+    QVariantAnimation* m_animation = nullptr;
+};
 
 bool isUnder(const QString& path, const QString& base)
 {
@@ -217,99 +346,6 @@ private:
     int m_hover = 0;
 };
 
-// ---------------------------------------------------------------------------
-// 左侧品牌栏
-// ---------------------------------------------------------------------------
-class BrandSidebar : public QWidget {
-public:
-    explicit BrandSidebar(QWidget* parent = nullptr)
-        : QWidget(parent)
-    {
-        setAttribute(Qt::WA_NoSystemBackground);
-        setFixedWidth(SidebarWidth);
-    }
-
-protected:
-    void paintEvent(QPaintEvent* event) override
-    {
-        Q_UNUSED(event);
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-
-        const QRectF bounds = rect();
-        QPainterPath clip;
-        const qreal radius = PanelRadius;
-        clip.moveTo(bounds.right(), bounds.top());
-        clip.lineTo(bounds.left() + radius, bounds.top());
-        clip.arcTo(QRectF(bounds.left(), bounds.top(), radius * 2, radius * 2), 90, 90);
-        clip.lineTo(bounds.left(), bounds.bottom() - radius);
-        clip.arcTo(QRectF(bounds.left(), bounds.bottom() - radius * 2, radius * 2, radius * 2),
-                   180, 90);
-        clip.lineTo(bounds.right(), bounds.bottom());
-        clip.closeSubpath();
-
-        QLinearGradient gradient(bounds.topLeft(), bounds.bottomLeft());
-        gradient.setColorAt(0.0, QColor(0x19, 0x1D, 0x29));
-        gradient.setColorAt(1.0, QColor(0x0F, 0x11, 0x19));
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(gradient);
-        painter.drawPath(clip);
-
-        painter.setPen(QPen(QColor(255, 255, 255, 16), 1.0));
-        painter.drawLine(QPointF(bounds.width() - 0.5, 0),
-                         QPointF(bounds.width() - 0.5, bounds.height()));
-
-        BrandLogo::paint(painter, QRectF(40, 44, 84, 84), true, 0.35);
-
-        painter.setPen(QColor(0xF0, 0xF3, 0xFA));
-        painter.setFont(uiFont(20, QFont::Bold));
-        painter.drawText(QRectF(40, 148, bounds.width() - 60, 32),
-                         Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("矩阵播放器"));
-
-        QFont letterFont = uiFont(10, QFont::DemiBold);
-        letterFont.setLetterSpacing(QFont::AbsoluteSpacing, 2.2);
-        painter.setFont(letterFont);
-        painter.setPen(QColor(0x7C, 0x86, 0x9E));
-        painter.drawText(QRectF(41, 180, bounds.width() - 60, 20),
-                         Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("MATRIX PLAYER"));
-
-        painter.setFont(uiFont(11));
-        painter.setPen(QColor(0x5F, 0x6A, 0x82));
-        painter.drawText(QRectF(41, 202, bounds.width() - 60, 18),
-                         Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("版本 1.0.2"));
-
-        painter.setPen(QPen(QColor(255, 255, 255, 14), 1.0));
-        painter.drawLine(QPointF(40, 238), QPointF(bounds.width() - 40, 238));
-
-        painter.setFont(uiFont(12));
-        const QStringList features = {
-            QStringLiteral("本地 4K · 硬件解码"),
-            QStringLiteral("字幕 · 多音轨 · 动态壁纸"),
-            QStringLiteral("自绘暗色界面"),
-        };
-        qreal y = 262;
-        for (const QString& feature : features) {
-            QLinearGradient dotGradient(40, y, 47, y + 7);
-            dotGradient.setColorAt(0.0, QColor(0x7C, 0x5C, 0xFF));
-            dotGradient.setColorAt(1.0, QColor(0x35, 0xCF, 0xFF));
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(dotGradient);
-            painter.drawEllipse(QRectF(40, y + 5, 7, 7));
-
-            painter.setPen(QColor(0x98, 0xA2, 0xB8));
-            painter.drawText(QRectF(58, y, bounds.width() - 78, 20),
-                             Qt::AlignLeft | Qt::AlignVCenter, feature);
-            y += 30;
-        }
-
-        painter.setFont(uiFont(10));
-        painter.setPen(QColor(0x53, 0x5C, 0x72));
-        painter.drawText(QRectF(40, bounds.height() - 42, bounds.width() - 60, 20),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         QStringLiteral("GPLv3 · 开源许可"));
-    }
-};
-
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -323,7 +359,7 @@ SetupWindow::SetupWindow(const QString& payloadExe, const QString& defaultDir, Q
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setWindowTitle(QStringLiteral("矩阵播放器 安装程序"));
-    setFixedSize(960, 620);
+    setFixedSize(680, 520);
     setMouseTracking(true);
     setObjectName(QStringLiteral("SetupWindow"));
 
@@ -342,40 +378,24 @@ SetupWindow::SetupWindow(const QString& payloadExe, const QString& defaultDir, Q
 
     m_worker = new InstallWorker(m_payloadExe, this);
     connect(m_worker, &InstallWorker::launched, this, [this] {
-        m_installDetail->setText(QStringLiteral("正在安装，请稍候…"));
+        m_status->setText(QStringLiteral("正在安装，请稍候…"));
     });
     connect(m_worker, &InstallWorker::denied, this, [this] {
-        showInstallError(QStringLiteral("未获得管理员权限，无法写入系统目录。"
-                                        "你可以改用当前用户目录安装，无需管理员授权。"),
-                         true);
+        showInstallError(QStringLiteral("未获得管理员权限，无法写入该目录。"
+                                        "请选择其他目录后重试。"));
     });
     connect(m_worker, &InstallWorker::failed, this, [this](const QString& message) {
-        showInstallError(message, false);
+        showInstallError(message);
     });
-    connect(m_worker, &InstallWorker::finished, this, &SetupWindow::onInstallFinished);
-
-    m_fakeTimer = new QTimer(this);
-    m_fakeTimer->setInterval(120);
-    connect(m_fakeTimer, &QTimer::timeout, this, [this] {
-        m_fakeValue = qMin(92, m_fakeValue + qMax(1, (92 - m_fakeValue) / 14));
-        m_progress->setValue(m_fakeValue);
-        m_installPercent->setText(QStringLiteral("%1%").arg(m_fakeValue));
-    });
-
-    m_detailTimer = new QTimer(this);
-    m_detailTimer->setInterval(1600);
-    connect(m_detailTimer, &QTimer::timeout, this, [this] {
+    connect(m_worker, &InstallWorker::cancelled, this, [this] {
         if (!m_installing)
             return;
-        static const QStringList details = {
-            QStringLiteral("正在复制运行库…"),
-            QStringLiteral("正在写入程序文件…"),
-            QStringLiteral("正在创建快捷方式…"),
-            QStringLiteral("正在注册卸载信息…"),
-        };
-        m_detailIndex = (m_detailIndex + 1) % details.size();
-        m_installDetail->setText(details.at(m_detailIndex));
+        m_installing = false;
+        setBusy(false);
+        m_error->setText(QStringLiteral("已取消安装。"));
+        m_error->show();
     });
+    connect(m_worker, &InstallWorker::finished, this, &SetupWindow::onInstallFinished);
 }
 
 void SetupWindow::buildUi()
@@ -390,213 +410,110 @@ void SetupWindow::buildUi()
     auto* titleBar = new SetupTitleBar(this, m_shell);
     rootLayout->addWidget(titleBar);
 
-    auto* body = new QHBoxLayout;
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(0);
-
-    auto* sidebar = new BrandSidebar(m_shell);
-    body->addWidget(sidebar);
-
-    m_stack = new QStackedWidget(m_shell);
-    m_stack->setStyleSheet(QStringLiteral("background:transparent;"));
-    m_stack->addWidget(createMainPage());
-    m_stack->addWidget(createProgressPage());
-    m_stack->addWidget(createFinishPage());
-    body->addWidget(m_stack, 1);
-
-    rootLayout->addLayout(body, 1);
-    m_stack->setCurrentIndex(PageMain);
-}
-
-QWidget* SetupWindow::createMainPage()
-{
-    auto* page = new QWidget;
+    auto* page = new QWidget(m_shell);
     page->setAttribute(Qt::WA_NoSystemBackground);
 
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(46, 42, 46, 30);
+    layout->setContentsMargins(46, 26, 46, 20);
     layout->setSpacing(0);
 
-    layout->addWidget(makeLabel(QStringLiteral("MATRIXPLAYER SETUP"),
-                                QStringLiteral("color:#8C74FF;font-size:10px;"
-                                               "font-weight:700;background:transparent;"),
-                                page));
-    layout->addSpacing(12);
-    layout->addWidget(makeLabel(QStringLiteral("矩阵播放器"),
-                                QStringLiteral("color:#F2F5FB;font-size:30px;"
-                                               "font-weight:700;background:transparent;"),
-                                page));
-    layout->addSpacing(8);
-    layout->addWidget(makeLabel(QStringLiteral("为本地观影打造的高性能播放器"),
-                                QStringLiteral("color:#C6CDDE;font-size:15px;"
-                                               "background:transparent;"),
-                                page));
-    layout->addSpacing(12);
-    layout->addWidget(makeLabel(
-        QStringLiteral("安装包已内置 Qt、FFmpeg、SDL2 等全部运行库，"
-                       "安装完成后即可直接播放。"),
-        QStringLiteral("color:#A7B0C4;font-size:13px;background:transparent;"), page, true));
-    layout->addSpacing(30);
-
-    layout->addWidget(makeFeatureRow(
-        page, QStringLiteral("解码内核"),
-        QStringLiteral("FFmpeg 全格式解码，D3D11VA 硬件加速，失败时自动回退软解。")));
-    layout->addSpacing(16);
-    layout->addWidget(makeFeatureRow(
-        page, QStringLiteral("渲染与声音"),
-        QStringLiteral("OpenGL 渲染视频画面，SDL2 输出音频，倍速下保持音画同步。")));
-    layout->addSpacing(16);
-    layout->addWidget(makeFeatureRow(
-        page, QStringLiteral("完整体验"),
-        QStringLiteral("字幕、多音轨、动态壁纸、截图录制与自绘暗色界面。")));
-
-    layout->addStretch(1);
-
-    auto* footer = new QHBoxLayout;
-    footer->setContentsMargins(0, 0, 0, 0);
-    footer->setSpacing(10);
-    footer->addWidget(makeLabel(
-        QStringLiteral("版本 1.0.2 · 安装后约占用 %1 MB").arg(InstalledSizeMb),
-        QStringLiteral("color:#5F6A82;font-size:11px;background:transparent;"), page));
-    footer->addStretch(1);
-
-    auto* closeButton = new FlatButton(QStringLiteral("关闭"), FlatButton::Role::Ghost, page);
-    auto* installButton = new FlatButton(QStringLiteral("安装"), FlatButton::Role::Primary, page);
-    footer->addWidget(closeButton);
-    footer->addWidget(installButton);
-    layout->addLayout(footer);
-
-    connect(closeButton, &QAbstractButton::clicked, this, &SetupWindow::requestClose);
-    connect(installButton, &QAbstractButton::clicked, this, &SetupWindow::startInstall);
-    return page;
-}
-
-QWidget* SetupWindow::createProgressPage()
-{
-    auto* page = new QWidget;
-    page->setAttribute(Qt::WA_NoSystemBackground);
-
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(46, 42, 46, 30);
-    layout->setSpacing(0);
-
-    m_installTitle = makeLabel(QStringLiteral("正在安装矩阵播放器"),
-                               QStringLiteral("color:#F2F5FB;font-size:24px;"
-                                              "font-weight:700;background:transparent;"),
-                               page);
-    layout->addWidget(m_installTitle);
-    layout->addSpacing(10);
-    m_installDetail = makeLabel(QStringLiteral("正在请求必要的权限…"),
-                                QStringLiteral("color:#8E98AE;font-size:13px;"
-                                               "background:transparent;"),
-                                page, true);
-    layout->addWidget(m_installDetail);
-    layout->addStretch(1);
-
-    m_progress = new ProgressStrip(page);
-    layout->addWidget(m_progress);
+    layout->addWidget(new LogoBadge(page), 0, Qt::AlignHCenter);
     layout->addSpacing(10);
 
-    m_installPercent = makeLabel(QStringLiteral("0%"),
-                                 QStringLiteral("color:#A7B0C4;font-size:12px;"
-                                                "background:transparent;"),
-                                 page);
-    m_installPercent->setAlignment(Qt::AlignRight);
-    layout->addWidget(m_installPercent);
+    auto* title = makeLabel(QStringLiteral("矩阵播放器"),
+                            QStringLiteral("color:#F2F5FB;font-size:24px;"
+                                           "font-weight:700;background:transparent;"),
+                            page);
+    title->setAlignment(Qt::AlignHCenter);
+    layout->addWidget(title);
+    layout->addSpacing(5);
+
+    auto* intro = makeLabel(
+        QStringLiteral("为本地观影打造的高性能播放器，安装完成后即可直接播放。"),
+        QStringLiteral("color:#8E98AE;font-size:12px;background:transparent;"), page, true);
+    intro->setAlignment(Qt::AlignHCenter);
+    layout->addWidget(intro);
     layout->addSpacing(14);
 
-    m_installError = makeLabel(QString(), QStringLiteral("color:#FF8A9A;font-size:12px;"
-                                                         "background:transparent;"),
-                               page, true);
-    m_installError->hide();
-    layout->addWidget(m_installError);
+    auto* carousel = new FeatureCarousel(page);
+    layout->addWidget(carousel);
+    layout->addSpacing(14);
+
+    m_selector = new QWidget(page);
+    m_selector->setAttribute(Qt::WA_NoSystemBackground);
+    auto* selectorLayout = new QHBoxLayout(m_selector);
+    selectorLayout->setContentsMargins(0, 0, 0, 0);
+    selectorLayout->setSpacing(10);
+
+    auto* dirLabel = makeLabel(QStringLiteral("安装目录"),
+                               QStringLiteral("color:#A7B0C4;font-size:12px;"
+                                              "font-weight:600;background:transparent;"),
+                               m_selector);
+
+    m_dirEdit = new QLineEdit(QDir::toNativeSeparators(m_targetDir), m_selector);
+    m_dirEdit->setFixedHeight(40);
+    m_dirEdit->setStyleSheet(QStringLiteral(
+        "QLineEdit{background:#1B1F2D;border:1px solid rgba(255,255,255,24);"
+        "border-radius:10px;padding:0 14px;color:#E4E9F4;font-size:13px;"
+        "selection-background-color:#7C5CFF;}"
+        "QLineEdit:focus{border:1px solid #7C5CFF;}"));
+    m_browseButton = new FlatButton(QStringLiteral("浏览…"), FlatButton::Role::Ghost, m_selector);
+
+    selectorLayout->addWidget(dirLabel);
+    selectorLayout->addWidget(m_dirEdit, 1);
+    selectorLayout->addWidget(m_browseButton);
+    layout->addWidget(m_selector);
+
     layout->addSpacing(8);
+    m_error = makeLabel(QString(), QStringLiteral("color:#FF8A9A;font-size:12px;"
+                                                  "background:transparent;"),
+                        page, true);
+    m_error->setAlignment(Qt::AlignHCenter);
+    m_error->hide();
+    layout->addWidget(m_error);
 
-    auto* actions = new QHBoxLayout;
-    actions->setContentsMargins(0, 0, 0, 0);
-    actions->setSpacing(10);
-    m_retryButton = new FlatButton(QStringLiteral("重试"), FlatButton::Role::Ghost, page);
-    m_userDirButton =
-        new FlatButton(QStringLiteral("安装到当前用户目录"), FlatButton::Role::Primary, page);
-    m_retryButton->hide();
-    m_userDirButton->hide();
-    actions->addWidget(m_retryButton);
-    actions->addWidget(m_userDirButton);
-    actions->addStretch(1);
-    layout->addLayout(actions);
-
-    layout->addStretch(1);
-    layout->addWidget(makeLabel(QStringLiteral("安装过程中请勿关闭窗口。"),
-                                QStringLiteral("color:#5F6A82;font-size:11px;"
-                                               "background:transparent;"),
-                                page));
-
-    connect(m_retryButton, &QAbstractButton::clicked, this, &SetupWindow::retryInstall);
-    connect(m_userDirButton, &QAbstractButton::clicked, this, &SetupWindow::installToUserDir);
-    return page;
-}
-
-QWidget* SetupWindow::createFinishPage()
-{
-    auto* page = new QWidget;
-    page->setAttribute(Qt::WA_NoSystemBackground);
-
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(46, 42, 46, 30);
-    layout->setSpacing(0);
-
-    auto* check = new QLabel(QStringLiteral("✓"), page);
-    check->setFixedSize(58, 58);
-    check->setAlignment(Qt::AlignCenter);
-    check->setStyleSheet(QStringLiteral(
-        "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #9B7BFF,stop:1 #35CFFF);"
-        "border-radius:29px;color:#FFFFFF;font-size:30px;font-weight:700;"));
-    layout->addWidget(check);
-    layout->addSpacing(22);
-
-    layout->addWidget(makeLabel(QStringLiteral("安装完成"),
-                                QStringLiteral("color:#F2F5FB;font-size:26px;"
-                                               "font-weight:700;background:transparent;"),
-                                page));
-    layout->addSpacing(10);
-    layout->addWidget(makeLabel(QStringLiteral("矩阵播放器已成功安装到："),
-                                QStringLiteral("color:#A7B0C4;font-size:13px;"
-                                               "background:transparent;"),
-                                page));
+    m_progress = new ProgressStrip(page);
+    m_progress->hide();
+    layout->addWidget(m_progress);
     layout->addSpacing(6);
 
-    m_finishPath = makeLabel(QString(), QStringLiteral("color:#BFD0FF;font-size:12px;"
-                                                       "background:transparent;"),
-                             page, true);
-    m_finishPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(m_finishPath);
-    layout->addSpacing(10);
-    layout->addWidget(makeLabel(
-        QStringLiteral("你可以立即启动播放器，也可以稍后从桌面快捷方式打开。"),
-        QStringLiteral("color:#7C869E;font-size:12px;background:transparent;"), page, true));
-    layout->addStretch(1);
+    m_status = makeLabel(QStringLiteral("正在安装，请稍候…"),
+                         QStringLiteral("color:#8E98AE;font-size:12px;"
+                                        "background:transparent;"),
+                         page);
+    m_status->setAlignment(Qt::AlignHCenter);
+    m_status->hide();
+    layout->addWidget(m_status);
+    layout->addSpacing(8);
 
     auto* footer = new QHBoxLayout;
     footer->setContentsMargins(0, 0, 0, 0);
     footer->setSpacing(10);
-    auto* closeButton = new FlatButton(QStringLiteral("关闭"), FlatButton::Role::Ghost, page);
-    auto* launchButton = new FlatButton(QStringLiteral("立即启动"), FlatButton::Role::Primary,
-                                        page);
     footer->addStretch(1);
-    footer->addWidget(closeButton);
-    footer->addWidget(launchButton);
+    m_installButton = new FlatButton(QStringLiteral("立即安装"), FlatButton::Role::Primary, page);
+    m_cancelButton = new FlatButton(QStringLiteral("取消安装"), FlatButton::Role::Ghost, page);
+    m_cancelButton->hide();
+    footer->addWidget(m_cancelButton);
+    footer->addWidget(m_installButton);
+    footer->addStretch(1);
     layout->addLayout(footer);
+    layout->addStretch(1);
 
-    connect(closeButton, &QAbstractButton::clicked, this, &QWidget::close);
-    connect(launchButton, &QAbstractButton::clicked, this, &SetupWindow::launchInstalledApp);
-    return page;
+    rootLayout->addWidget(page, 1);
+
+    connect(m_browseButton, &QAbstractButton::clicked, this, &SetupWindow::browseDirectory);
+    connect(m_cancelButton, &QAbstractButton::clicked, this, &SetupWindow::cancelInstall);
+    connect(m_installButton, &QAbstractButton::clicked, this, &SetupWindow::startInstall);
 }
 
-void SetupWindow::goTo(Page page)
+void SetupWindow::browseDirectory()
 {
-    m_stack->setCurrentIndex(page);
-    if (page == PageFinish)
-        m_finishPath->setText(QDir::toNativeSeparators(m_targetDir));
+    const QString dir = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择安装目录"),
+        QDir::fromNativeSeparators(m_dirEdit->text().trimmed()),
+        QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+    if (!dir.isEmpty())
+        m_dirEdit->setText(QDir::toNativeSeparators(QDir::cleanPath(dir)));
 }
 
 void SetupWindow::startInstallNow()
@@ -606,90 +523,58 @@ void SetupWindow::startInstallNow()
 
 void SetupWindow::startInstall()
 {
+    if (m_installing)
+        return;
+
+    QString dir = m_dirEdit->text().trimmed();
+    if (dir.isEmpty())
+        dir = m_defaultDir;
+    m_targetDir = QDir::cleanPath(QDir::fromNativeSeparators(dir));
+
     m_installing = true;
-    m_fakeValue = 0;
-    m_detailIndex = 0;
-
-    m_progress->setIndeterminate(true);
-    m_progress->setValue(0);
-    m_installPercent->setText(QStringLiteral("0%"));
-    m_installTitle->setText(QStringLiteral("正在安装矩阵播放器"));
-    m_installDetail->setText(QStringLiteral("正在请求必要的权限…"));
-    m_installError->hide();
-    m_retryButton->hide();
-    m_userDirButton->hide();
-
-    goTo(PageProgress);
-    m_fakeTimer->start();
-    m_detailTimer->start();
-
-    QTimer::singleShot(120, this, [this] { beginInstall(m_targetDir); });
+    setBusy(true);
+    beginInstall();
 }
 
-void SetupWindow::beginInstall(const QString& dir)
+void SetupWindow::beginInstall()
 {
-    const bool elevate = needsElevation(dir);
-    m_installDetail->setText(elevate ? QStringLiteral("正在等待管理员授权…")
-                                     : QStringLiteral("正在安装，请稍候…"));
-    if (elevate)
-        m_worker->installElevated(dir);
+    if (needsElevation(m_targetDir))
+        m_worker->installElevated(m_targetDir);
     else
-        m_worker->installLocal(dir);
+        m_worker->installLocal(m_targetDir);
 }
 
-void SetupWindow::retryInstall()
+void SetupWindow::cancelInstall()
 {
-    m_installing = true;
-    m_fakeValue = 0;
-    m_installTitle->setText(QStringLiteral("正在安装矩阵播放器"));
-    m_installDetail->setText(QStringLiteral("正在重试…"));
-    m_installError->hide();
-    m_retryButton->hide();
-    m_userDirButton->hide();
-    m_progress->setIndeterminate(true);
-    m_progress->setValue(0);
-    m_installPercent->setText(QStringLiteral("0%"));
-    m_fakeTimer->start();
-    m_detailTimer->start();
-    QTimer::singleShot(120, this, [this] { beginInstall(m_targetDir); });
+    if (!m_installing)
+        return;
+    m_status->setText(QStringLiteral("正在取消安装…"));
+    m_cancelButton->setEnabled(false);
+    m_worker->cancel();
 }
 
-void SetupWindow::installToUserDir()
+void SetupWindow::setBusy(bool busy)
 {
-    QString base = qEnvironmentVariable("LOCALAPPDATA");
-    if (base.isEmpty())
-        base = QDir::homePath() + QStringLiteral("/AppData/Local");
-    m_targetDir =
-        QDir::cleanPath(QDir::fromNativeSeparators(base) + QStringLiteral("/MatrixPlayer"));
-
-    m_installing = true;
-    m_fakeValue = 0;
-    m_installTitle->setText(QStringLiteral("正在安装矩阵播放器"));
-    m_installDetail->setText(QStringLiteral("正在安装到当前用户目录…"));
-    m_installError->hide();
-    m_retryButton->hide();
-    m_userDirButton->hide();
-    m_progress->setIndeterminate(true);
-    m_progress->setValue(0);
-    m_installPercent->setText(QStringLiteral("0%"));
-    m_fakeTimer->start();
-    m_detailTimer->start();
-    QTimer::singleShot(120, this, [this] { beginInstall(m_targetDir); });
+    m_selector->setEnabled(!busy);
+    m_error->hide();
+    m_progress->setVisible(busy);
+    m_status->setVisible(busy);
+    m_installButton->setVisible(!busy);
+    m_installButton->setEnabled(!busy);
+    m_cancelButton->setVisible(busy);
+    m_cancelButton->setEnabled(busy);
+    if (busy) {
+        m_progress->setIndeterminate(true);
+        m_status->setText(QStringLiteral("正在请求必要的权限…"));
+    }
 }
 
-void SetupWindow::showInstallError(const QString& message, bool allowFallback)
+void SetupWindow::showInstallError(const QString& message)
 {
     m_installing = false;
-    m_fakeTimer->stop();
-    m_detailTimer->stop();
-
-    m_progress->setIndeterminate(false);
-    m_installTitle->setText(QStringLiteral("安装未完成"));
-    m_installDetail->setText(QStringLiteral("请查看下面的提示后重试。"));
-    m_installError->setText(message);
-    m_installError->show();
-    m_retryButton->setVisible(!allowFallback);
-    m_userDirButton->setVisible(allowFallback);
+    setBusy(false);
+    m_error->setText(message);
+    m_error->show();
 }
 
 void SetupWindow::onInstallFinished(int exitCode)
@@ -699,30 +584,10 @@ void SetupWindow::onInstallFinished(int exitCode)
 
     if (exitCode == 0) {
         m_installing = false;
-        m_fakeTimer->stop();
-        m_detailTimer->stop();
-
-        m_progress->setIndeterminate(false);
-        m_progress->setValue(100);
-        m_installPercent->setText(QStringLiteral("100%"));
-        m_installTitle->setText(QStringLiteral("安装完成"));
-        m_installDetail->setText(QStringLiteral("正在收尾…"));
-        QTimer::singleShot(600, this, [this] {
-            m_finishPath->setText(QDir::toNativeSeparators(m_targetDir));
-            goTo(PageFinish);
-        });
+        close();
     } else {
-        showInstallError(QStringLiteral("安装程序返回错误码 %1，请重试。").arg(exitCode),
-                         false);
+        showInstallError(QStringLiteral("安装程序返回错误码 %1，请重试。").arg(exitCode));
     }
-}
-
-void SetupWindow::launchInstalledApp()
-{
-    const QString exe = m_targetDir + QStringLiteral("/MatrixPlayer.exe");
-    if (QFileInfo::exists(exe))
-        QProcess::startDetached(exe, QStringList());
-    close();
 }
 
 void SetupWindow::requestClose()
@@ -730,35 +595,6 @@ void SetupWindow::requestClose()
     if (m_installing)
         return;
     close();
-}
-
-void SetupWindow::showPreviewPage(const QString& page, const QString& dir)
-{
-    const QString key = page.trimmed().toLower();
-    if (key.isEmpty() || key == QStringLiteral("main") || key == QStringLiteral("welcome")) {
-        goTo(PageMain);
-        return;
-    }
-
-    if (!dir.isEmpty())
-        m_targetDir = QDir::cleanPath(QDir::fromNativeSeparators(dir));
-
-    if (key == QStringLiteral("progress")) {
-        goTo(PageProgress);
-        m_progress->setIndeterminate(false);
-        m_progress->setValue(62);
-        m_installPercent->setText(QStringLiteral("62%"));
-        m_installTitle->setText(QStringLiteral("正在安装矩阵播放器"));
-        m_installDetail->setText(QStringLiteral("正在复制运行库与程序文件…"));
-        m_installError->hide();
-        m_retryButton->hide();
-        m_userDirButton->hide();
-        return;
-    }
-
-    if (key == QStringLiteral("finish")) {
-        goTo(PageFinish);
-    }
 }
 
 void SetupWindow::paintEvent(QPaintEvent* event)
@@ -769,10 +605,14 @@ void SetupWindow::paintEvent(QPaintEvent* event)
 
     const QRectF panel = panelRectFor(rect());
 
+    // 多层低透明度外扩，模拟从窗口边缘向外逐渐消散的柔和阴影。
     painter.setPen(Qt::NoPen);
-    for (int i = 12; i >= 1; --i) {
-        painter.setBrush(QColor(0, 0, 0, 7));
-        painter.drawRoundedRect(panel.adjusted(-i, -i + 3, i, i + 4),
+    constexpr int layers = 24;
+    for (int i = layers; i >= 1; --i) {
+        const qreal falloff = 1.0 - static_cast<qreal>(i) / layers;
+        const int alpha = qMax(1, qRound(7.0 * falloff * falloff));
+        painter.setBrush(QColor(0, 0, 0, alpha));
+        painter.drawRoundedRect(panel.adjusted(-i, -i + 3, i, i + 3),
                                 PanelRadius + i, PanelRadius + i);
     }
 
@@ -781,10 +621,6 @@ void SetupWindow::paintEvent(QPaintEvent* event)
     gradient.setColorAt(1.0, QColor(0x0E, 0x10, 0x17));
     painter.setBrush(gradient);
     painter.drawRoundedRect(panel, PanelRadius, PanelRadius);
-
-    painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(QColor(255, 255, 255, 24), 1.0));
-    painter.drawRoundedRect(panel.adjusted(0.5, 0.5, -0.5, -0.5), PanelRadius, PanelRadius);
 }
 
 void SetupWindow::resizeEvent(QResizeEvent* event)

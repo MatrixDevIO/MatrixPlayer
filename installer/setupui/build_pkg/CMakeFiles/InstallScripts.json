@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

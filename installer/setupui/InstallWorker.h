@@ -16,11 +16,13 @@ public:
 
     void installElevated(const QString& dir);
     void installLocal(const QString& dir);
+    void cancel();
 
 signals:
     void launched();
     void denied();
     void failed(const QString& message);
+    void cancelled();
     void finished(int exitCode);
 
 private:
@@ -31,4 +33,5 @@ private:
     QTimer* m_pollTimer = nullptr;
     void* m_process = nullptr;
     QProcess* m_local = nullptr;
+    bool m_cancelled = false;
 };

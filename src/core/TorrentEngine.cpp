@@ -13,6 +13,7 @@
 #include <QLoggingCategory>
 #include <QMap>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
@@ -454,6 +455,7 @@ void TorrentEngine::stop()
     m_metaPieces.clear();
     m_metaGot = 0;
     m_metaPieceCount = 0;
+    m_lastMetadataRetry = 0;
     m_pieceCount = 0;
     m_pieceLength = 0;
     m_totalSize = 0;
@@ -481,8 +483,19 @@ void TorrentEngine::selectFile(int index)
 {
     if (!m_active || !m_haveMetadata || index < 0 || index >= m_files.size())
         return;
-    if (index == m_selectedFileIndex && m_playbackStarted)
-        return;
+
+    if (index == m_selectedFileIndex) {
+        // 点的就是当前文件。调用方（界面）可能刚停掉播放器，此时不能再静默返回，
+        // 否则会停在黑屏；流还活着就把 ready 重发一次，让播放器重新打开它。
+        if (m_playbackStarted && m_stream && m_stream->isActive()) {
+            emit statusMessage(QStringLiteral("重新播放：%1").arg(m_title));
+            emit ready(m_streamUrl, m_title);
+            return;
+        }
+        // 还在下载这个文件：保持现有缓冲继续等，不要清空后从头再来。
+        if (!m_finished)
+            return;
+    }
 
     qint64 offset = 0;
     for (int i = 0; i < index; ++i)
@@ -608,6 +621,7 @@ void TorrentEngine::loadMagnet(const QString& link)
     m_metaPieces.clear();
     m_metaGot = 0;
     m_metaPieceCount = 0;
+    m_lastMetadataRetry = 0;
     emit statusMessage(QStringLiteral("正在获取种子元数据…"));
     // 元数据要靠 peer 交换（BEP 9）：先走 tracker，没有 tracker 时靠 DHT 找 peer。
     announce();
@@ -992,6 +1006,9 @@ void TorrentEngine::addPeer(const QByteArray& ip, quint16 port)
     conn->key = key;
     conn->lastRead = nowMs();
     auto* socket = new QTcpSocket(this);
+    // QTcpSocket 默认会套用系统代理（Windows 上常见 127.0.0.1:7890）。
+    // BitTorrent 的 peer 连接必须是直连：走 HTTP/SOCKS 代理会被对端直接断开。
+    socket->setProxy(QNetworkProxy::NoProxy);
     conn->socket = socket;
     const bool firstPeer = !m_peerNoticeShown;
     m_peers << conn;
@@ -1321,6 +1338,9 @@ void TorrentEngine::maybeStartPlayback()
 void TorrentEngine::finishDownload()
 {
     m_finished = true;
+    // 文件比开播缓冲还小的时候，flushReadyPieces 里调用 maybeStartPlayback 时
+    // m_finished 还是 false，会被「还没下完」挡回去；这里补一次，否则小文件永远不开播。
+    maybeStartPlayback();
     emit progress(m_downloaded, m_totalSize);
     emit statusMessage(QStringLiteral("种子已下载完成：%1").arg(m_title));
     // 直接 end() 会让还没连上来的播放器连不到服务，留一段时间再收尾。
@@ -1468,12 +1488,20 @@ void TorrentEngine::onTick()
     if (!m_haveMetadata) {
         if (now - m_startedAt > 15000 && now - m_lastMetadataNoticeAt > 15000) {
             m_lastMetadataNoticeAt = now;
-            emit statusMessage(QStringLiteral("仍在获取种子元数据…当前网络可能屏蔽 BT 的 UDP/tracker 流量。"));
+            emit statusMessage(QStringLiteral("仍在获取种子元数据…正在通过 tracker / DHT 寻找能提供种子信息的 peer。"));
         }
         if (now - m_startedAt > 90000) {
             fail(QStringLiteral("90 秒内未获取到种子元数据，无法读取文件列表。"
                                 "当前网络可能屏蔽 BT 流量；如有 .torrent 文件，请直接添加该文件。"));
             return;
+        }
+        // BEP 9 请求可能丢失或对方响应慢：定期向所有支持 ut_metadata 的 peer 重发。
+        if (now - m_lastMetadataRetry > 5000) {
+            m_lastMetadataRetry = now;
+            for (PeerConn* conn : m_peers) {
+                if (conn->handshaked && conn->metaExtId > 0)
+                    requestMetadataPiece(conn);
+            }
         }
     }
 
@@ -1492,11 +1520,16 @@ void TorrentEngine::onTick()
 
     // 没 peer 了、也没下起来：再问一次 tracker / DHT。
     const bool hasTracker = !m_trackers.isEmpty();
-    const qint64 retryMs = hasTracker
-                               ? (std::min)(qint64(m_announceInterval) * 1000, qint64(120000))
+    // 元数据没拿到之前不能按 tracker 的 interval 等，必须持续刷新 peer 列表。
+    const qint64 retryMs = m_haveMetadata
+                               ? (hasTracker
+                                      ? (std::min)(qint64(m_announceInterval) * 1000,
+                                                   qint64(120000))
+                                      : 15000)
                                : 15000;
     if ((hasTracker || (m_dht && m_dht->isRunning())) &&
-        now - m_lastAnnounce > retryMs && m_peers.size() < 6) {
+        now - m_lastAnnounce > retryMs &&
+        (m_peers.size() < 6 || !m_haveMetadata)) {
         announce();
     }
 

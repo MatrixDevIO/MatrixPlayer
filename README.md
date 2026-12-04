@@ -388,7 +388,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 
 流程：构建并部署 `dist\MatrixPlayer` → 构建 Qt 自绘安装器并 windeployqt → 用 NSIS 生成 `dist\MatrixPlayer-Setup-1.0.2.exe`。
 
-- 安装界面完全自绘：暗色面板、Logo、圆角、自绘标题栏与按钮，无任何 Windows 原生向导控件；单页布局（软件简介 + 版本号 + 一个“安装”按钮），进度页显示百分比与进度条，完成页可一键启动。
+- 安装界面完全自绘：暗色面板、圆角、自绘标题栏与按钮；单页布局，包含品牌 Logo、产品简介、自动轮播的功能展示、安装目录选择与居中的「立即安装」按钮，安装过程中显示「取消安装」，成功后自动关闭。
 - 默认安装目录 `$PROGRAMFILES64\MatrixPlayer`；普通用户权限不足时回退到 `$LOCALAPPDATA\MatrixPlayer`，显式 `/D=` 指定其他目录时保持用户选择。
 - 创建桌面与开始菜单快捷方式，附带卸载程序。
 - 支持静默安装：`MatrixPlayer-Setup-1.0.2.exe /S`（可加 `/D=目标目录`）。

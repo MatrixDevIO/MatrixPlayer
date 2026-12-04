@@ -43,6 +43,12 @@ bool isVideoFile(const QFileInfo& info)
     return info.isFile() && videoExtensions().contains(info.suffix().toLower());
 }
 
+bool isTorrentFile(const QFileInfo& info)
+{
+    return info.isFile() &&
+           info.suffix().compare(QStringLiteral("torrent"), Qt::CaseInsensitive) == 0;
+}
+
 QString humanSize(qint64 bytes)
 {
     if (bytes < 1024)
@@ -672,20 +678,23 @@ void FileDialog::populate()
     m_list->clear();
 
     QDir dir(m_currentDir);
+    // 迅雷等下载工具保存的 .torrent 通常带隐藏属性，若不显式包含 Hidden 就永远列不出来。
     const QFileInfoList entries =
-        dir.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
+        dir.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden,
                           QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
 
     for (const QFileInfo& info : entries) {
         const bool isDir = info.isDir();
+        // 只放行隐藏的种子文件，其他隐藏项（目录 / 系统文件）照旧不展示。
+        if (info.isHidden() && (isDir || !isTorrentFile(info)))
+            continue;
         if (!isDir) {
             if (m_mode == Mode::PickDirectory)
                 continue;
             const int filter = m_filterCombo ? m_filterCombo->currentIndex() : 1;
             if (filter == 0 && !isVideoFile(info))
                 continue;
-            if (filter == 1 && info.suffix().compare(QStringLiteral("torrent"),
-                                                    Qt::CaseInsensitive) != 0)
+            if (filter == 1 && !isTorrentFile(info))
                 continue;
         }
         auto* item = new QListWidgetItem(info.fileName(), m_list);
@@ -703,6 +712,9 @@ void FileDialog::updateEmptyState()
     if (!m_emptyLabel || !m_list)
         return;
     const bool empty = m_list->count() == 0;
+    const int filter = m_filterCombo ? m_filterCombo->currentIndex() : 0;
+    m_emptyLabel->setText(filter == 1 ? QStringLiteral("此文件夹没有可用的种子文件")
+                                      : QStringLiteral("此文件夹没有可用的视频文件"));
     m_emptyLabel->setVisible(empty);
     m_list->setVisible(!empty);
 }

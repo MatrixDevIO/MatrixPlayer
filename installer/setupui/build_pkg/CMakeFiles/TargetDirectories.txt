@@ -1,0 +1,5 @@
+D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/MatrixPlayerSetupUI.dir
+D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/edit_cache.dir
+D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/rebuild_cache.dir
+D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/MatrixPlayerSetupUI_autogen_timestamp_deps.dir
+D:/Pocs/MatrixPlayer/installer/setupui/build_pkg/CMakeFiles/MatrixPlayerSetupUI_autogen.dir

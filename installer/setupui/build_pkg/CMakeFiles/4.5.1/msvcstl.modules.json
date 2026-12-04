@@ -1,0 +1,17 @@
+{
+  "modules" : 
+  [
+    {
+      "is-std-library" : true,
+      "logical-name" : "std",
+      "source-path" : "d:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/modules/../modules/std.ixx"
+    },
+    {
+      "is-std-library" : true,
+      "logical-name" : "std.compat",
+      "source-path" : "d:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/modules/../modules/std.compat.ixx"
+    }
+  ],
+  "revision" : 1,
+  "version" : 1
+}

@@ -17,7 +17,6 @@ int main(int argc, char** argv)
     QApplication::setWindowIcon(BrandLogo::icon());
 
     QString payload;
-    QString preview;
     QString dir;
     bool autoInstall = false;
     const QStringList args = QApplication::arguments();
@@ -25,8 +24,6 @@ int main(int argc, char** argv)
         const QString& arg = args.at(i);
         if (arg == QStringLiteral("--payload") && i + 1 < args.size())
             payload = args.at(++i);
-        else if (arg == QStringLiteral("--page") && i + 1 < args.size())
-            preview = args.at(++i);
         else if (arg == QStringLiteral("--dir") && i + 1 < args.size())
             dir = args.at(++i);
         else if (arg == QStringLiteral("--auto"))
@@ -35,8 +32,6 @@ int main(int argc, char** argv)
 
     SetupWindow window(payload, dir);
     window.show();
-    if (!preview.isEmpty())
-        window.showPreviewPage(preview, dir);
     if (autoInstall)
         QTimer::singleShot(900, &window, [&window] { window.startInstallNow(); });
 
