@@ -565,31 +565,68 @@ QString findFfmpegExecutable()
 }
 
 // 会员 / 登录后才能看的内容，yt-dlp 必须带上浏览器 Cookie 才解析得出来。
-// 用户在程序目录放一份 cookies.txt（Netscape 格式）就启用，不放则保持匿名访问。
-QString findCookiesFile()
+// 优先使用用户提供的 cookies.txt（程序目录或用户配置目录），
+// 没有文件时 YouTube 可以选择直接读取本机浏览器的登录态。
+bool isNetscapeCookieFile(const QString& path)
 {
-    const QFileInfo file(QCoreApplication::applicationDirPath() +
-                         QStringLiteral("/cookies.txt"));
+    const QFileInfo file(path);
     if (!file.isFile() || file.size() < 32)
-        return QString();
-    QFile probe(file.absoluteFilePath());
+        return false;
+    QFile probe(path);
     if (!probe.open(QIODevice::ReadOnly))
-        return QString();
+        return false;
     const QByteArray head = probe.read(4096);
     probe.close();
     // Netscape 格式必然是 tab 分隔；格式不对宁可不传，免得所有站点一起解析失败。
-    if (!head.contains('\t'))
-        return QString();
-    return file.absoluteFilePath();
+    return head.contains('\t');
 }
 
-void appendCookieArgs(QStringList* args)
+// 安装目录可能没有写权限，导入的 Cookies 统一放到用户配置目录。
+QString writableCookiesFile()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (dir.isEmpty())
+        return QString();
+    return dir + QStringLiteral("/cookies.txt");
+}
+
+QString browserCookiesSetting()
+{
+    return QSettings().value(QStringLiteral("cookies/browser")).toString().trimmed();
+}
+
+QString findCookiesFile()
+{
+    const QString fromEnv = qEnvironmentVariable("MATRIXPLAYER_COOKIES").trimmed();
+    if (!fromEnv.isEmpty() && isNetscapeCookieFile(fromEnv))
+        return fromEnv;
+    const QString bundled = QCoreApplication::applicationDirPath() +
+                            QStringLiteral("/cookies.txt");
+    if (isNetscapeCookieFile(bundled))
+        return bundled;
+    const QString imported = writableCookiesFile();
+    if (!imported.isEmpty() && isNetscapeCookieFile(imported))
+        return imported;
+    return QString();
+}
+
+void appendCookieArgs(QStringList* args, const QString& pageUrl)
 {
     const QString cookies = findCookiesFile();
-    if (cookies.isEmpty())
+    if (!cookies.isEmpty()) {
+        args->append(QStringLiteral("--cookies"));
+        args->append(cookies);
         return;
-    args->append(QStringLiteral("--cookies"));
-    args->append(cookies);
+    }
+    // 浏览器登录态只用于 YouTube：其他平台匿名即可，而 Chrome / Edge 的
+    // Cookie 库经常被浏览器占用，读取失败会连带把其他平台的解析拖垮。
+    if (pageUrl.isEmpty() || !isYouTubeHost(QUrl(pageUrl).host().toLower()))
+        return;
+    const QString browser = browserCookiesSetting();
+    if (browser.isEmpty())
+        return;
+    args->append(QStringLiteral("--cookies-from-browser"));
+    args->append(browser);
 }
 
 // yt-dlp 只认命令行参数与环境变量里的代理，不会读 Windows 的“系统代理”。
@@ -1624,6 +1661,82 @@ QString UrlResolver::siteName(const QString& text)
     return QString();
 }
 
+// 检测本机装了哪些浏览器，供 YouTube 登录态导入使用。
+QStringList UrlResolver::detectedCookieBrowsers()
+{
+    QStringList browsers;
+    const QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
+    if (!localAppData.isEmpty() &&
+        QFileInfo(localAppData + QStringLiteral("/Google/Chrome/User Data")).isDir())
+        browsers.append(QStringLiteral("chrome"));
+    if (!localAppData.isEmpty() &&
+        QFileInfo(localAppData + QStringLiteral("/Microsoft/Edge/User Data")).isDir())
+        browsers.append(QStringLiteral("edge"));
+    const QString roaming = qEnvironmentVariable("APPDATA");
+    if (!roaming.isEmpty() &&
+        QFileInfo(roaming + QStringLiteral("/Mozilla/Firefox/Profiles")).isDir())
+        browsers.append(QStringLiteral("firefox"));
+    return browsers;
+}
+
+QString UrlResolver::cookieBrowserLabel(const QString& browser)
+{
+    if (browser == QStringLiteral("chrome"))
+        return QStringLiteral("Chrome");
+    if (browser == QStringLiteral("edge"))
+        return QStringLiteral("Edge");
+    if (browser == QStringLiteral("firefox"))
+        return QStringLiteral("Firefox");
+    return browser;
+}
+
+// 记住用户选择的浏览器；之后的 YouTube 解析会自动带上它的登录态。
+void UrlResolver::useBrowserCookies(const QString& browser)
+{
+    QSettings settings;
+    if (browser.trimmed().isEmpty())
+        settings.remove(QStringLiteral("cookies/browser"));
+    else
+        settings.setValue(QStringLiteral("cookies/browser"), browser.trimmed());
+    settings.sync();
+    // 之前的解析结果来自匿名请求，换登录态后作废。
+    m_siteInfoCacheUrl.clear();
+    m_siteInfoCache = QJsonObject();
+    m_siteInfoCacheAtMs = 0;
+}
+
+// 导入用户手工导出的 cookies.txt，复制到可写的用户配置目录。
+bool UrlResolver::importCookiesFile(const QString& sourcePath, QString* error)
+{
+    if (!isNetscapeCookieFile(sourcePath)) {
+        if (error)
+            *error = QStringLiteral("不是有效的 cookies.txt（需要 Netscape 格式）");
+        return false;
+    }
+    const QString target = writableCookiesFile();
+    if (target.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("无法定位用户配置目录");
+        return false;
+    }
+    if (QFileInfo(sourcePath).absoluteFilePath() != QFileInfo(target).absoluteFilePath()) {
+        QDir().mkpath(QFileInfo(target).absolutePath());
+        if (QFileInfo::exists(target))
+            QFile::remove(target);
+        if (!QFile::copy(sourcePath, target)) {
+            if (error)
+                *error = QStringLiteral("复制 Cookies 文件失败");
+            return false;
+        }
+    }
+    // 文件形式的 Cookies 优先，清掉浏览器登录态设置。
+    QSettings().remove(QStringLiteral("cookies/browser"));
+    m_siteInfoCacheUrl.clear();
+    m_siteInfoCache = QJsonObject();
+    m_siteInfoCacheAtMs = 0;
+    return true;
+}
+
 UrlResolver::Kind UrlResolver::classify(const QString& text)
 {
     const QString normalized = normalizedUrl(text);
@@ -1967,7 +2080,7 @@ void UrlResolver::fetchEpisodes(const QString& text)
         QStringLiteral("--retries"), QStringLiteral("1"),
         pageUrl,
     };
-    appendCookieArgs(&episodeArgs);
+    appendCookieArgs(&episodeArgs, pageUrl);
     episodeArgs.append(proxyArgsFor(pageUrl));
     process->start(program, episodeArgs);
 }
@@ -2297,7 +2410,7 @@ void UrlResolver::startNextTitleFetch()
         QStringLiteral("--retries"), QStringLiteral("1"),
         pageUrl,
     };
-    appendCookieArgs(&titleArgs);
+    appendCookieArgs(&titleArgs, pageUrl);
     titleArgs.append(proxyArgsFor(pageUrl));
     process->start(program, titleArgs);
 }
@@ -2771,7 +2884,7 @@ void UrlResolver::resolveSite(const QString& pageUrl)
         QStringLiteral("--retries"), QStringLiteral("1"),
         pageUrl,
     };
-    appendCookieArgs(&infoArgs);
+    appendCookieArgs(&infoArgs, pageUrl);
     infoArgs.append(proxyArgsFor(pageUrl));
     process->start(program, infoArgs);
 }
@@ -3366,7 +3479,7 @@ void UrlResolver::startSiteStream(const QString& pageUrl, const QString& videoId
         streamArgs.append(QStringList{QStringLiteral("--load-info-json"), m_streamInfoPath});
     else
         streamArgs.append(pageUrl);
-    appendCookieArgs(&streamArgs);
+    appendCookieArgs(&streamArgs, pageUrl);
     streamArgs.append(proxyArgsFor(pageUrl));
     process->start(program, streamArgs);
 }
@@ -3720,7 +3833,7 @@ void UrlResolver::saveMedia(const QString& pageUrl, const QString& targetPath, i
                  ? siteFormatSelector(maxHeight)
                  : QStringLiteral("bv*[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b"));
     args << pageUrl;
-    appendCookieArgs(&args);
+    appendCookieArgs(&args, pageUrl);
     // 下载不能为了探测代理卡住主窗口：优先用播放解析阶段已经验证过的出口，
     // 其次读取探测缓存；都没有就直连（用户先播放一次即可完成代理探测）。
     if (isYouTubeHost(QUrl(pageUrl).host())) {
