@@ -2164,6 +2164,50 @@ void MainWindow::showUrlPreview(const QString& title, const QString& notice, con
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(10);
     row->addStretch(1);
+    // YouTube 的登录验证需要带登录态重试：这里提供浏览器 Cookies / cookies.txt
+    // 两个入口，导入后立刻重新解析，不用用户退出对话框再粘贴一次。
+    if (UrlResolver::isYouTubeUrl(pageUrl)) {
+        auto* cookies = new QPushButton(QStringLiteral("使用 Cookies 重试"), &dialog);
+        cookies->setObjectName(QStringLiteral("secondary"));
+        cookies->setCursor(Qt::PointingHandCursor);
+        auto* menu = new QMenu(cookies);
+        const QStringList browsers = UrlResolver::detectedCookieBrowsers();
+        for (const QString& browser : browsers) {
+            const QString label = UrlResolver::cookieBrowserLabel(browser);
+            QAction* action = menu->addAction(
+                QStringLiteral("读取 %1 登录 Cookies 并重试").arg(label));
+            connect(action, &QAction::triggered, &dialog,
+                    [this, &dialog, pageUrl, browser, label] {
+                        m_urlResolver->useBrowserCookies(browser);
+                        showToast(QStringLiteral("正在使用 %1 Cookies 重试…").arg(label));
+                        dialog.accept();
+                        m_urlResolver->fetchPage(pageUrl);
+                    });
+        }
+        if (browsers.isEmpty()) {
+            QAction* none = menu->addAction(QStringLiteral("未检测到已安装的浏览器"));
+            none->setEnabled(false);
+        }
+        menu->addSeparator();
+        QAction* import = menu->addAction(QStringLiteral("导入 cookies.txt 文件…"));
+        connect(import, &QAction::triggered, &dialog, [this, &dialog, pageUrl] {
+            const QString path = QFileDialog::getOpenFileName(
+                &dialog, QStringLiteral("选择 cookies.txt"), QDir::homePath(),
+                QStringLiteral("Cookies 文件 (*.txt);;所有文件 (*)"));
+            if (path.isEmpty())
+                return;
+            QString error;
+            if (!m_urlResolver->importCookiesFile(path, &error)) {
+                showToast(error);
+                return;
+            }
+            showToast(QStringLiteral("Cookies 已导入，正在重试…"));
+            dialog.accept();
+            m_urlResolver->fetchPage(pageUrl);
+        });
+        cookies->setMenu(menu);
+        row->addWidget(cookies);
+    }
     auto* openBrowser = new QPushButton(QStringLiteral("在浏览器打开"), &dialog);
     openBrowser->setCursor(Qt::PointingHandCursor);
     auto* close = new QPushButton(QStringLiteral("关闭"), &dialog);

@@ -600,13 +600,14 @@ QString findCookiesFile()
     const QString fromEnv = qEnvironmentVariable("MATRIXPLAYER_COOKIES").trimmed();
     if (!fromEnv.isEmpty() && isNetscapeCookieFile(fromEnv))
         return fromEnv;
+    // 应用内导入的文件放用户配置目录，优先于程序目录里的旧文件。
+    const QString imported = writableCookiesFile();
+    if (!imported.isEmpty() && isNetscapeCookieFile(imported))
+        return imported;
     const QString bundled = QCoreApplication::applicationDirPath() +
                             QStringLiteral("/cookies.txt");
     if (isNetscapeCookieFile(bundled))
         return bundled;
-    const QString imported = writableCookiesFile();
-    if (!imported.isEmpty() && isNetscapeCookieFile(imported))
-        return imported;
     return QString();
 }
 
@@ -1108,6 +1109,26 @@ QStringList pickHlsUrls(const QJsonArray& formats, int maxHeight)
             urls.append(candidate.url);
     }
     return urls;
+}
+
+// 浏览器 Cookie 库读不出来（Chrome/Edge 正在运行、DPAPI 解密失败等）。
+// 这类错误要单独提示，否则用户会误以为还是平台登录限制。
+bool looksCookieError(const QString& message)
+{
+    static const QStringList markers = {
+        QStringLiteral("could not copy"),
+        QStringLiteral("failed to decrypt"),
+        QStringLiteral("dpapi"),
+        QStringLiteral("cookie database"),
+        QStringLiteral("moz_cookies"),
+        QStringLiteral("cookies-from-browser"),
+    };
+    const QString lower = message.toLower();
+    for (const QString& marker : markers) {
+        if (lower.contains(marker))
+            return true;
+    }
+    return false;
 }
 
 bool looksRestrictedError(const QString& message)
@@ -3137,6 +3158,17 @@ void UrlResolver::handleSiteInfoFinished(QProcess* process)
     }
     if (crashed || exitCode != 0) {
         m_sitePageUrl.clear();
+        // 浏览器 Cookie 读不出来时给出针对性的处理办法，别让用户以为是平台限制。
+        if (looksCookieError(errorText)) {
+            m_preview.restricted = true;
+            m_preview.title = QStringLiteral("%1 视频").arg(siteName(pageUrl));
+            m_preview.notice =
+                QStringLiteral("读取浏览器 Cookies 失败：请完全退出 Chrome / Edge"
+                               "（包括后台进程）后重试，或改用「导入 cookies.txt 文件」。");
+            m_preview.finalUrl = pageUrl;
+            finish();
+            return;
+        }
         if (looksRestrictedError(errorText)) {
             m_preview.restricted = true;
             m_preview.title = QStringLiteral("%1 视频").arg(siteName(pageUrl));

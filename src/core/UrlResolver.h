@@ -94,6 +94,13 @@ public:
     // 站点显示名（“YouTube” / “B站” / “爱奇艺” / “腾讯视频” / “优酷”）。
     static QString siteName(const QString& text);
 
+    // Cookies 支持：优先使用 cookies.txt（程序目录 / 用户配置目录），
+    // YouTube 也可以直接读取本机浏览器的登录态（需要用户明确选择）。
+    static QStringList detectedCookieBrowsers();
+    static QString cookieBrowserLabel(const QString& browser);
+    void useBrowserCookies(const QString& browser);
+    bool importCookiesFile(const QString& sourcePath, QString* error = nullptr);
+
     void fetchPage(const QString& text);
     // 先用 --flat-playlist 探测分集；只有一集时也会返回该集，供调用方直接解析。
     void fetchEpisodes(const QString& text);
