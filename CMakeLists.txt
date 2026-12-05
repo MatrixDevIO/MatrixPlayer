@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MatrixPlayer VERSION 1.0.3 LANGUAGES CXX)
+project(MatrixPlayer VERSION 1.0.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -88,6 +88,8 @@ set(MATRIXPLAYER_SOURCES
     src/ui/WallpaperWindow.cpp
     src/platform/WallpaperMode.h
     src/platform/WallpaperMode.cpp
+    src/platform/FileAssociations.h
+    src/platform/FileAssociations.cpp
 
     resources/resources.qrc
 )
@@ -130,7 +132,7 @@ if(MSVC)
 endif()
 
 if(WIN32)
-    target_link_libraries(MatrixPlayer PRIVATE dwmapi)
+    target_link_libraries(MatrixPlayer PRIVATE dwmapi shell32)
     target_compile_definitions(MatrixPlayer PRIVATE NOMINMAX)
 endif()
 

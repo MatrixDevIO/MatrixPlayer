@@ -257,6 +257,7 @@ private:
     QSystemTrayIcon* m_trayIcon = nullptr;
     QMenu* m_trayMenu = nullptr;
     QAction* m_trayAudioAction = nullptr;
+    QAction* m_trayPlayAction = nullptr;
     QTimer* m_uiTimer = nullptr;
     QTimer* m_hideTimer = nullptr;
     QTimer* m_saveTimer = nullptr;

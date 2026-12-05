@@ -7,6 +7,7 @@ class QLabel;
 class QLineEdit;
 class QStackedWidget;
 
+class CheckRow;
 class FlatButton;
 class InstallWorker;
 class ProgressStrip;
@@ -32,7 +33,7 @@ private:
     QWidget* createSuccessPage();
     void browseDirectory();
     void startInstall();
-    void beginInstall();
+    void beginInstall(bool associateVideo);
     void cancelInstall();
     void onPrimaryAction();
     void setBusy(bool busy);
@@ -47,9 +48,11 @@ private:
 
     QWidget* m_shell = nullptr;
     QStackedWidget* m_stack = nullptr;
+    QWidget* m_carousel = nullptr;
     QWidget* m_selector = nullptr;
     QLineEdit* m_dirEdit = nullptr;
     FlatButton* m_browseButton = nullptr;
+    CheckRow* m_assocCheck = nullptr;
     FlatButton* m_installButton = nullptr;
     FlatButton* m_cancelButton = nullptr;
     ProgressStrip* m_progress = nullptr;

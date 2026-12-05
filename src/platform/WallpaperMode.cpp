@@ -76,9 +76,8 @@ bool enter(QWidget* window, QString* error)
         return false;
     }
 
-    ShowWindow(hwnd, SW_HIDE);
-    SetParent(hwnd, worker);
-
+    // 先把窗口改成子窗口样式，再挂到 WorkerW 下。不要先 SW_HIDE：
+    // 隐藏会让 Qt 认为窗口不可见，后续即使原生层重新显示也不会再绘制。
     LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     style &= ~(WS_CAPTION | WS_THICKFRAME | WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX |
                WS_MAXIMIZEBOX);
@@ -90,13 +89,16 @@ bool enter(QWidget* window, QString* error)
     exStyle &= ~WS_EX_APPWINDOW;
     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exStyle);
 
+    SetParent(hwnd, worker);
+
     RECT client{};
     GetClientRect(worker, &client);
     const int width = client.right - client.left;
     const int height = client.bottom - client.top;
 
     SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, width > 0 ? width : 1920,
-                 height > 0 ? height : 1080, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                 height > 0 ? height : 1080,
+                 SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
 
     g_attached = hwnd;
     return true;

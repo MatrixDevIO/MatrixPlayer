@@ -798,7 +798,7 @@ void TorrentEngine::announce()
 
             QNetworkRequest request(QUrl::fromEncoded(url));
             request.setHeader(QNetworkRequest::UserAgentHeader,
-                              QByteArrayLiteral("MatrixPlayer/1.0"));
+                              QByteArrayLiteral("MatrixPlayer/1.0.4"));
             request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                                  QNetworkRequest::NoLessSafeRedirectPolicy);
             QNetworkReply* reply = m_net->get(request);

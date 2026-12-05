@@ -129,6 +129,8 @@ QString torrentFileSize(qint64 bytes)
 }
 #ifdef Q_OS_WIN
 constexpr int WallpaperHotkeyId = 0xB001;
+// 壁纸模式下接管系统媒体键，让桌面播放时也能播放/暂停。
+constexpr int WallpaperMediaHotkeyId = 0xB002;
 #endif
 
 // 播放列表左边缘的拖动分隔条：只负责显示，鼠标按下由 MainWindow 的全局事件过滤处理，
@@ -691,6 +693,7 @@ MainWindow::~MainWindow()
 {
 #ifdef Q_OS_WIN
     UnregisterHotKey(reinterpret_cast<HWND>(winId()), WallpaperHotkeyId);
+    UnregisterHotKey(reinterpret_cast<HWND>(winId()), WallpaperMediaHotkeyId);
 #endif
     // 关闭窗口时让正在复制的本地文件尽快停下，避免线程池析构时卡住退出。
     if (m_localCopyCancel)
@@ -720,6 +723,13 @@ bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr
     MSG* msg = static_cast<MSG*>(message);
     if (msg && msg->message == WM_HOTKEY && msg->wParam == WallpaperHotkeyId) {
         QTimer::singleShot(0, this, &MainWindow::toggleWallpaperMode);
+        if (result)
+            *result = 0;
+        return true;
+    }
+    if (msg && msg->message == WM_HOTKEY && msg->wParam == WallpaperMediaHotkeyId) {
+        if (m_wallpaperMode && m_engine.hasMedia())
+            QTimer::singleShot(0, this, &MainWindow::togglePlayPause);
         if (result)
             *result = 0;
         return true;
@@ -992,6 +1002,9 @@ void MainWindow::connectEngine()
     connect(&m_engine, &PlayerEngine::stateChanged, this, [this](PlayerEngine::State state) {
         const bool playing = state == PlayerEngine::State::Playing;
         m_controlBar->setPlaying(playing);
+        if (m_trayPlayAction)
+            m_trayPlayAction->setText(playing ? QStringLiteral("暂停")
+                                              : QStringLiteral("播放"));
         if (playing) {
             restartHideTimer();
         } else {
@@ -3019,11 +3032,36 @@ bool MainWindow::enterWallpaperMode()
     m_wallpaperMode = true;
     m_controlBar->setWallpaperMode(true);
     createWallpaperTray();
+    // 原生重挂载后让 Qt 重新确认窗口可见并请求一次绘制，否则窗口会一直保持空白。
+    m_wallpaperWindow->show();
+    if (QWindow* handle = m_wallpaperWindow->windowHandle()) {
+        handle->setVisible(true);
+        handle->requestUpdate();
+    }
+#ifdef Q_OS_WIN
+    RegisterHotKey(reinterpret_cast<HWND>(winId()), WallpaperMediaHotkeyId, 0,
+                   VK_MEDIA_PLAY_PAUSE);
+#endif
+    // 壁纸窗口刚完成原生重挂载，Qt 可能还没收到一次有效的绘制事件；
+    // 主动补一帧，保证暂停状态下也能立刻看到当前画面。
+    QTimer::singleShot(0, this, [this] {
+        if (!m_wallpaperWindow || !m_wallpaperWindow->render())
+            return;
+        const QImage frame = m_engine.currentFrame();
+        if (!frame.isNull())
+            m_wallpaperWindow->render()->setFrame(frame, m_engine.currentAspect());
+        m_wallpaperWindow->render()->update();
+        m_wallpaperWindow->update();
+    });
+    // 进入壁纸模式意味着开始桌面播放，暂停状态直接恢复播放，
+    // 否则用户会看到静止桌面且没有可点击的播放按钮。
+    if (m_engine.state() == PlayerEngine::State::Paused)
+        m_engine.play();
     hide();
 
     if (m_trayIcon) {
         m_trayIcon->showMessage(QStringLiteral("动态壁纸"),
-                                QStringLiteral("正在桌面播放。右键托盘图标可退出或切换音频。"),
+                                QStringLiteral("正在桌面播放。右键托盘图标可播放/暂停、切换音频或退出。"),
                                 QSystemTrayIcon::Information, 2600);
     }
     return true;
@@ -3033,6 +3071,10 @@ void MainWindow::exitWallpaperMode(bool showWindow)
 {
     if (!m_wallpaperMode)
         return;
+
+#ifdef Q_OS_WIN
+    UnregisterHotKey(reinterpret_cast<HWND>(winId()), WallpaperMediaHotkeyId);
+#endif
 
     if (m_wallpaperWindow) {
         WallpaperMode::leave(m_wallpaperWindow);
@@ -3050,6 +3092,7 @@ void MainWindow::exitWallpaperMode(bool showWindow)
         delete m_trayMenu;
         m_trayMenu = nullptr;
         m_trayAudioAction = nullptr;
+        m_trayPlayAction = nullptr;
     }
 
     m_engine.setMuted(m_mutedBeforeWallpaper);
@@ -3074,6 +3117,10 @@ void MainWindow::createWallpaperTray()
     m_trayIcon->setToolTip(QStringLiteral("MatrixPlayer · 动态壁纸"));
 
     m_trayMenu = new QMenu;
+    m_trayPlayAction = m_trayMenu->addAction(
+        m_engine.state() == PlayerEngine::State::Playing ? QStringLiteral("暂停")
+                                                         : QStringLiteral("播放"));
+    connect(m_trayPlayAction, &QAction::triggered, this, &MainWindow::togglePlayPause);
     m_trayAudioAction = m_trayMenu->addAction(QStringLiteral("壁纸音频"));
     m_trayAudioAction->setCheckable(true);
     m_trayAudioAction->setChecked(!m_engine.isMuted());
@@ -3959,6 +4006,8 @@ void MainWindow::handlePlaybackFinished()
         if (!lastFrame.isNull()) {
             m_emptyState->hide();
             m_video->setFrame(lastFrame, lastAspect);
+            if (m_wallpaperWindow && m_wallpaperWindow->render())
+                m_wallpaperWindow->render()->setFrame(lastFrame, lastAspect);
         }
         showToast(QStringLiteral("播放结束"));
         return;
@@ -3992,6 +4041,8 @@ void MainWindow::handlePlaybackFinished()
     if (!lastFrame.isNull()) {
         m_emptyState->hide();
         m_video->setFrame(lastFrame, lastAspect);
+        if (m_wallpaperWindow && m_wallpaperWindow->render())
+            m_wallpaperWindow->render()->setFrame(lastFrame, lastAspect);
     }
     showToast(QStringLiteral("播放结束"));
 }

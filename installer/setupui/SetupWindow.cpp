@@ -422,26 +422,34 @@ void SetupWindow::buildUi()
     layout->setContentsMargins(46, 26, 46, 20);
     layout->setSpacing(0);
 
-    layout->addWidget(new LogoBadge(page), 0, Qt::AlignHCenter);
-    layout->addSpacing(10);
+    auto* header = new QWidget(page);
+    header->setAttribute(Qt::WA_NoSystemBackground);
+    auto* headerLayout = new QVBoxLayout(header);
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(0);
+
+    headerLayout->addWidget(new LogoBadge(header), 0, Qt::AlignHCenter);
+    headerLayout->addSpacing(10);
 
     auto* title = makeLabel(QStringLiteral("矩阵播放器"),
                             QStringLiteral("color:#F2F5FB;font-size:24px;"
                                            "font-weight:700;background:transparent;"),
-                            page);
+                            header);
     title->setAlignment(Qt::AlignHCenter);
-    layout->addWidget(title);
-    layout->addSpacing(5);
+    headerLayout->addWidget(title);
+    headerLayout->addSpacing(5);
 
     auto* intro = makeLabel(
         QStringLiteral("为本地观影打造的高性能播放器，安装完成后即可直接播放。"),
-        QStringLiteral("color:#8E98AE;font-size:12px;background:transparent;"), page, true);
+        QStringLiteral("color:#8E98AE;font-size:12px;background:transparent;"), header, true);
     intro->setAlignment(Qt::AlignHCenter);
-    layout->addWidget(intro);
-    layout->addSpacing(14);
+    headerLayout->addWidget(intro);
+    headerLayout->addSpacing(14);
 
-    auto* carousel = new FeatureCarousel(page);
-    layout->addWidget(carousel);
+    layout->addWidget(header);
+
+    m_carousel = new FeatureCarousel(page);
+    layout->addWidget(m_carousel);
     layout->addSpacing(14);
 
     m_selector = new QWidget(page);
@@ -468,6 +476,12 @@ void SetupWindow::buildUi()
     selectorLayout->addWidget(m_dirEdit, 1);
     selectorLayout->addWidget(m_browseButton);
     layout->addWidget(m_selector);
+
+    layout->addSpacing(6);
+    m_assocCheck = new CheckRow(
+        QStringLiteral("关联常见视频格式（mp4 / mkv / avi 等），双击即可播放"), page);
+    m_assocCheck->setChecked(true);
+    layout->addWidget(m_assocCheck, 0, Qt::AlignHCenter);
 
     layout->addSpacing(8);
     m_error = makeLabel(QString(), QStringLiteral("color:#FF8A9A;font-size:12px;"
@@ -592,15 +606,15 @@ void SetupWindow::startInstall()
 
     m_installing = true;
     setBusy(true);
-    beginInstall();
+    beginInstall(m_assocCheck && m_assocCheck->isChecked());
 }
 
-void SetupWindow::beginInstall()
+void SetupWindow::beginInstall(bool associateVideo)
 {
     if (needsElevation(m_targetDir))
-        m_worker->installElevated(m_targetDir);
+        m_worker->installElevated(m_targetDir, associateVideo);
     else
-        m_worker->installLocal(m_targetDir);
+        m_worker->installLocal(m_targetDir, associateVideo);
 }
 
 void SetupWindow::cancelInstall()
@@ -623,7 +637,10 @@ void SetupWindow::onPrimaryAction()
 
 void SetupWindow::setBusy(bool busy)
 {
-    m_selector->setEnabled(!busy);
+    m_carousel->setVisible(!busy);
+    m_selector->setVisible(!busy);
+    if (m_assocCheck)
+        m_assocCheck->setVisible(!busy);
     m_error->hide();
     m_progress->setVisible(busy);
     m_status->setVisible(busy);

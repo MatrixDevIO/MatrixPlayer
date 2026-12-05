@@ -111,7 +111,7 @@ public:
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
         const auto type = static_cast<PlaylistRowType>(index.data(RowTypeRole).toInt());
-        // 剧集行：52 让标题+副标题两行都留白（行内 box 高 46，正好容纳 10+18 / 30+16）。
+        // 子列表行：52 让标题+副标题两行作为一个整体在行内垂直居中。
         if (isChildRow(type))
             return QSize(option.rect.width(), 52);
         if (type == PlaylistRowType::DownloadSelected || type == PlaylistRowType::DownloadAll)
@@ -258,13 +258,25 @@ public:
         const int textRight = static_cast<int>(box.right()) - rightReserve;
         const int textWidth = std::max(20, textRight - textLeft);
         const QFontMetrics titleMetrics(titleFont);
-        painter->drawText(QRect(textLeft, static_cast<int>(box.top()) + 10, textWidth, 18),
+        // 子列表（剧集 / 种子文件）的标题+副标题作为一个整体在行内垂直居中。
+        constexpr int kChildTitleHeight = 18;
+        constexpr int kChildSubtitleHeight = 16;
+        constexpr int kChildLineGap = 2;
+        int titleTop = static_cast<int>(box.top()) + 10;
+        int subtitleTop = static_cast<int>(box.top()) + 30;
+        if (isChildRow(type)) {
+            const int blockHeight = kChildTitleHeight + kChildLineGap + kChildSubtitleHeight;
+            titleTop = static_cast<int>(box.top())
+                     + (static_cast<int>(box.height()) - blockHeight) / 2;
+            subtitleTop = titleTop + kChildTitleHeight + kChildLineGap;
+        }
+        painter->drawText(QRect(textLeft, titleTop, textWidth, kChildTitleHeight),
                           Qt::AlignVCenter | Qt::AlignLeft,
                           titleMetrics.elidedText(title, Qt::ElideMiddle, textWidth));
 
         painter->setFont(subFont);
         painter->setPen(QColor(255, 255, 255, 95));
-        painter->drawText(QRect(textLeft, static_cast<int>(box.top()) + 30, textWidth, 16),
+        painter->drawText(QRect(textLeft, subtitleTop, textWidth, kChildSubtitleHeight),
                           Qt::AlignVCenter | Qt::AlignLeft,
                           subMetrics.elidedText(folder, Qt::ElideMiddle, textWidth));
 

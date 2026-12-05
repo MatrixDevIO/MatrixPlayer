@@ -70,7 +70,8 @@ SOURCES += \
     src/ui/EpisodeDialog.cpp \
     src/ui/MainWindow.cpp \
     src/ui/WallpaperWindow.cpp \
-    src/platform/WallpaperMode.cpp
+    src/platform/WallpaperMode.cpp \
+    src/platform/FileAssociations.cpp
 
 HEADERS += \
     src/core/MediaTypes.h \
@@ -104,7 +105,8 @@ HEADERS += \
     src/ui/EpisodeDialog.h \
     src/ui/MainWindow.h \
     src/ui/WallpaperWindow.h \
-    src/platform/WallpaperMode.h
+    src/platform/WallpaperMode.h \
+    src/platform/FileAssociations.h
 
 RESOURCES += resources/resources.qrc
 

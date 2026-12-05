@@ -1,5 +1,6 @@
 #include "ui/SettingsPanel.h"
 
+#include "platform/FileAssociations.h"
 #include "ui/IconButton.h"
 #include "ui/Theme.h"
 
@@ -7,6 +8,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCursor>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -21,6 +23,7 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -807,6 +810,43 @@ void SettingsPanel::showGeneral(const QPoint& anchor, bool hardware, bool showIn
     hint->setObjectName(QStringLiteral("panelHint"));
     hint->setWordWrap(true);
     m_content->addWidget(hint);
+
+    if (FileAssociations::isSupported()) {
+        auto* assocBox = new QCheckBox(QStringLiteral("关联常见视频格式"), this);
+        assocBox->setChecked(FileAssociations::isAssociated());
+        auto* assocHint = new QLabel(
+            QStringLiteral("支持 mp4、mkv、avi、flv、mov、ts、m2ts、webm、rmvb 等格式。"
+                           "若双击仍由其他程序打开，请在 Windows「默认应用」中切换。"),
+            this);
+        assocHint->setObjectName(QStringLiteral("panelHint"));
+        assocHint->setWordWrap(true);
+        connect(assocBox, &QCheckBox::toggled, this, [assocBox, assocHint](bool checked) {
+            QString error;
+            const bool ok = checked ? FileAssociations::associateAll(&error)
+                                    : FileAssociations::disassociateAll(&error);
+            if (!ok) {
+                const QSignalBlocker blocker(assocBox);
+                assocBox->setChecked(!checked);
+                assocHint->setText(error.isEmpty()
+                                       ? QStringLiteral("操作失败，请稍后重试。")
+                                       : error);
+                return;
+            }
+            assocHint->setText(checked
+                                   ? QStringLiteral("已关联常见视频格式，双击文件即可播放。")
+                                   : QStringLiteral("已取消文件关联。"));
+        });
+        m_content->addWidget(assocBox);
+        m_content->addWidget(assocHint);
+
+        auto* openDefaults = new QPushButton(QStringLiteral("系统默认应用设置…"), this);
+        openDefaults->setObjectName(QStringLiteral("miniAction"));
+        openDefaults->setCursor(Qt::PointingHandCursor);
+        connect(openDefaults, &QPushButton::clicked, this, [] {
+            QDesktopServices::openUrl(QUrl(QStringLiteral("ms-settings:defaultapps")));
+        });
+        m_content->addWidget(openDefaults, 0, Qt::AlignRight);
+    }
 
     appendAbout();
     positionPanel(anchor);

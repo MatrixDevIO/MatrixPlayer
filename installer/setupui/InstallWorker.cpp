@@ -20,7 +20,7 @@ InstallWorker::InstallWorker(const QString& payloadExe, QObject* parent)
     connect(m_pollTimer, &QTimer::timeout, this, &InstallWorker::poll);
 }
 
-void InstallWorker::installElevated(const QString& dir)
+void InstallWorker::installElevated(const QString& dir, bool associateVideo)
 {
     m_cancelled = false;
 #ifdef Q_OS_WIN
@@ -29,8 +29,10 @@ void InstallWorker::installElevated(const QString& dir)
         return;
     }
 
+    const QString assoc = associateVideo ? QStringLiteral("/ASSOC=1")
+                                         : QStringLiteral("/ASSOC=0");
     const QString parameters =
-        QStringLiteral("/S /D=") + QDir::toNativeSeparators(dir);
+        QStringLiteral("/S %1 /D=").arg(assoc) + QDir::toNativeSeparators(dir);
 
     SHELLEXECUTEINFOW info;
     ZeroMemory(&info, sizeof(info));
@@ -63,7 +65,7 @@ void InstallWorker::installElevated(const QString& dir)
 #endif
 }
 
-void InstallWorker::installLocal(const QString& dir)
+void InstallWorker::installLocal(const QString& dir, bool associateVideo)
 {
     m_cancelled = false;
     if (m_payloadExe.isEmpty()) {
@@ -78,7 +80,10 @@ void InstallWorker::installLocal(const QString& dir)
 
     m_local = new QProcess(this);
     m_local->setProgram(m_payloadExe);
-    m_local->setArguments({QStringLiteral("/S"), QStringLiteral("/USER"),
+    m_local->setArguments({QStringLiteral("/S"),
+                           associateVideo ? QStringLiteral("/ASSOC=1")
+                                          : QStringLiteral("/ASSOC=0"),
+                           QStringLiteral("/USER"),
                            QStringLiteral("/D=") + QDir::toNativeSeparators(dir)});
     m_local->setProcessChannelMode(QProcess::SeparateChannels);
 

@@ -15,7 +15,7 @@ SetCompressorDictSize 64
 
 !define APP_NAME "矩阵播放器"
 !define APP_NAME_EN "MatrixPlayer"
-!define APP_VERSION "1.0.3"
+!define APP_VERSION "1.0.4"
 !define APP_PUBLISHER "MatrixPlayer Project"
 !define APP_EXE "MatrixPlayer.exe"
 !define SOURCE_DIR "..\dist\MatrixPlayer"
@@ -25,7 +25,7 @@ OutFile "..\dist\MatrixPlayer-Setup-${APP_VERSION}.exe"
 InstallDir "$PROGRAMFILES64\MatrixPlayer"
 RequestExecutionLevel user
 
-VIProductVersion "1.0.3.0"
+VIProductVersion "1.0.4.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "FileDescription" "${APP_NAME} 安装程序"
 VIAddVersionKey "FileVersion" "${APP_VERSION}"
@@ -49,6 +49,25 @@ VIAddVersionKey "LegalCopyright" "GPLv3"
 !insertmacro MUI_UNPAGE_FINISH
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
+
+; ---------------------------------------------------------------------------
+; 视频格式关联（HKCU\Software\Classes，无需管理员权限即可增删）
+; ---------------------------------------------------------------------------
+!define ASSOC_PROGID "MatrixPlayer.Video"
+
+!macro AssocExt EXT
+    WriteRegStr HKCU "Software\Classes\.${EXT}" "" "${ASSOC_PROGID}"
+    WriteRegStr HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${ASSOC_PROGID}" ""
+    WriteRegStr HKCU "Software\MatrixPlayer\Capabilities\FileAssociations" ".${EXT}" "${ASSOC_PROGID}"
+!macroend
+
+!macro UnassocExt EXT
+    ReadRegStr $R0 HKCU "Software\Classes\.${EXT}" ""
+    ${If} $R0 == "${ASSOC_PROGID}"
+        DeleteRegValue HKCU "Software\Classes\.${EXT}" ""
+    ${EndIf}
+    DeleteRegValue HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${ASSOC_PROGID}"
+!macroend
 
 ; ---------------------------------------------------------------------------
 ; 启动逻辑
@@ -100,6 +119,44 @@ Section "Install" SecMain
     CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 
     WriteRegStr HKCU "Software\MatrixPlayer" "InstallDir" "$INSTDIR"
+
+    ; 文件关联：安装向导通过 /ASSOC=1|0 传入用户选择（默认关联）。
+    StrCpy $R3 "1"
+    ${GetOptions} $CMDLINE "/ASSOC=" $R3
+    ${If} $R3 == "1"
+        WriteRegStr HKCU "Software\Classes\${ASSOC_PROGID}" "" "矩阵播放器 视频文件"
+        WriteRegStr HKCU "Software\Classes\${ASSOC_PROGID}\FriendlyTypeName" "" "矩阵播放器 视频文件"
+        WriteRegStr HKCU "Software\Classes\${ASSOC_PROGID}\DefaultIcon" "" '"$INSTDIR\${APP_EXE}",0'
+        WriteRegStr HKCU "Software\Classes\${ASSOC_PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+        WriteRegStr HKCU "Software\MatrixPlayer\Capabilities" "ApplicationName" "${APP_NAME}"
+        WriteRegStr HKCU "Software\MatrixPlayer\Capabilities" "ApplicationDescription" "轻量高性能视频播放器"
+        WriteRegStr HKCU "Software\MatrixPlayer\Capabilities" "ApplicationIcon" '"$INSTDIR\${APP_EXE}",0'
+        WriteRegStr HKCU "Software\RegisteredApplications" "MatrixPlayer" "Software\MatrixPlayer\Capabilities"
+
+        !insertmacro AssocExt "mp4"
+        !insertmacro AssocExt "mkv"
+        !insertmacro AssocExt "avi"
+        !insertmacro AssocExt "flv"
+        !insertmacro AssocExt "mov"
+        !insertmacro AssocExt "ts"
+        !insertmacro AssocExt "m2ts"
+        !insertmacro AssocExt "mts"
+        !insertmacro AssocExt "webm"
+        !insertmacro AssocExt "rmvb"
+        !insertmacro AssocExt "rm"
+        !insertmacro AssocExt "wmv"
+        !insertmacro AssocExt "m4v"
+        !insertmacro AssocExt "mpg"
+        !insertmacro AssocExt "mpeg"
+        !insertmacro AssocExt "3gp"
+        !insertmacro AssocExt "ogv"
+        !insertmacro AssocExt "vob"
+        !insertmacro AssocExt "asf"
+        !insertmacro AssocExt "f4v"
+
+        ; 通知资源管理器刷新文件关联图标 / 双击行为。
+        System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x0000, i 0, i 0)'
+    ${EndIf}
 
     ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
     IntFmt $0 "0x%08X" $0
@@ -162,6 +219,30 @@ Section "Uninstall"
     Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
     Delete "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk"
     RMDir "$SMPROGRAMS\${APP_NAME}"
+
+    ; 清理文件关联（只删除仍指向本播放器的项）。
+    DeleteRegValue HKCU "Software\RegisteredApplications" "MatrixPlayer"
+    DeleteRegKey HKCU "Software\Classes\${ASSOC_PROGID}"
+    !insertmacro UnassocExt "mp4"
+    !insertmacro UnassocExt "mkv"
+    !insertmacro UnassocExt "avi"
+    !insertmacro UnassocExt "flv"
+    !insertmacro UnassocExt "mov"
+    !insertmacro UnassocExt "ts"
+    !insertmacro UnassocExt "m2ts"
+    !insertmacro UnassocExt "mts"
+    !insertmacro UnassocExt "webm"
+    !insertmacro UnassocExt "rmvb"
+    !insertmacro UnassocExt "rm"
+    !insertmacro UnassocExt "wmv"
+    !insertmacro UnassocExt "m4v"
+    !insertmacro UnassocExt "mpg"
+    !insertmacro UnassocExt "mpeg"
+    !insertmacro UnassocExt "3gp"
+    !insertmacro UnassocExt "ogv"
+    !insertmacro UnassocExt "vob"
+    !insertmacro UnassocExt "asf"
+    !insertmacro UnassocExt "f4v"
 
     DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MatrixPlayer"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MatrixPlayer"

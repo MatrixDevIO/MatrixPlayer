@@ -14,8 +14,8 @@ class InstallWorker : public QObject {
 public:
     explicit InstallWorker(const QString& payloadExe, QObject* parent = nullptr);
 
-    void installElevated(const QString& dir);
-    void installLocal(const QString& dir);
+    void installElevated(const QString& dir, bool associateVideo = true);
+    void installLocal(const QString& dir, bool associateVideo = true);
     void cancel();
 
 signals:
