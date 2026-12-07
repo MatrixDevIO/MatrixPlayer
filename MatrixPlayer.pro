@@ -55,6 +55,7 @@ SOURCES += \
     src/core/StreamServer.cpp \
     src/ui/Theme.cpp \
     src/ui/BrandLogo.cpp \
+    src/ui/AdOverlay.cpp \
     src/ui/I18n.cpp \
     src/ui/IntroScreen.cpp \
     src/ui/IconButton.cpp \
@@ -90,6 +91,7 @@ HEADERS += \
     src/core/StreamServer.h \
     src/ui/Theme.h \
     src/ui/BrandLogo.h \
+    src/ui/AdOverlay.h \
     src/ui/I18n.h \
     src/ui/IntroScreen.h \
     src/ui/IconButton.h \

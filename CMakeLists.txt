@@ -56,6 +56,8 @@ set(MATRIXPLAYER_SOURCES
     src/ui/Theme.cpp
     src/ui/BrandLogo.h
     src/ui/BrandLogo.cpp
+    src/ui/AdOverlay.h
+    src/ui/AdOverlay.cpp
     src/ui/I18n.h
     src/ui/I18n.cpp
     src/ui/IntroScreen.h

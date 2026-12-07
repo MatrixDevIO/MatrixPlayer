@@ -630,6 +630,55 @@ void appendCookieArgs(QStringList* args, const QString& pageUrl)
     args->append(browser);
 }
 
+// 从 cookies.txt 里挑出匹配目标主机的条目，拼成 Cookie 请求头。
+// 腾讯 getinfo 对未登录请求只下发试看片段（preview 字段小于总时长，CDN 也只
+// 提供前约 3 分 25 秒的数据），带登录态才会返回完整视频。yt-dlp 早就支持
+// --cookies，但腾讯这条原生 getinfo 请求之前没带 Cookie，导致用户导入登录态后
+// 仍然只能看试看片段。
+QString cookieHeaderForHost(const QString& host)
+{
+    const QString path = findCookiesFile();
+    if (path.isEmpty())
+        return QString();
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return QString();
+
+    const QString hostLower = host.toLower();
+    QStringList cookies;
+    QSet<QString> names;
+    while (!file.atEnd()) {
+        QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (line.isEmpty())
+            continue;
+        // Netscape 格式里以 #HttpOnly_ 开头的是有效条目，其余 # 开头是注释。
+        if (line.startsWith(QStringLiteral("#HttpOnly_")))
+            line = line.mid(10);
+        else if (line.startsWith(QLatin1Char('#')))
+            continue;
+
+        const QStringList fields = line.split(QLatin1Char('\t'));
+        if (fields.size() < 7)
+            continue;
+
+        QString domain = fields[0].trimmed().toLower();
+        if (domain.startsWith(QLatin1Char('.')))
+            domain.remove(0, 1);
+        if (domain.isEmpty())
+            continue;
+        if (hostLower != domain && !hostLower.endsWith(QStringLiteral(".") + domain))
+            continue;
+
+        const QString name = fields[5];
+        if (name.isEmpty() || names.contains(name))
+            continue;
+        names.insert(name);
+        cookies.append(name + QLatin1Char('=') + fields[6]);
+    }
+    return cookies.join(QStringLiteral("; "));
+}
+
 // yt-dlp 只认命令行参数与环境变量里的代理，不会读 Windows 的“系统代理”。
 // 国内访问 YouTube 必须经代理，所以这里自己按「环境变量 → 系统代理 → 常见本地端口」
 // 的顺序找一个真的连得上的代理，结果缓存十分钟，避免每次解析都探测一遍。
@@ -2929,7 +2978,13 @@ void UrlResolver::requestTencentInfo(const QString& defn)
         QStringLiteral("https://vv.video.qq.com/getinfo?vids=%1&platform=101001"
                        "&charge=0&otype=json&defn=%2&defnpayver=1")
             .arg(m_tencentInfoVid, defn);
-    QNetworkReply* reply = m_network->get(makeRequest(QUrl(url)));
+    QNetworkRequest request = makeRequest(QUrl(url));
+    // 不带登录态时 getinfo 只返回试看片段；用户导入过 cookies.txt 就带上，
+    // 有观看权限（含会员 / 付费）的账号才能拿到完整视频。
+    const QString cookie = cookieHeaderForHost(QStringLiteral("vv.video.qq.com"));
+    if (!cookie.isEmpty())
+        request.setRawHeader("Cookie", cookie.toUtf8());
+    QNetworkReply* reply = m_network->get(request);
     m_tencentInfoReply = reply;
     connect(reply, &QNetworkReply::finished, this,
             [this, reply] { handleTencentInfoReply(reply); });
@@ -2951,6 +3006,7 @@ void UrlResolver::handleTencentInfoReply(QNetworkReply* reply)
     QStringList sources;
     QString title;
     qint64 durationMs = 0;
+    int previewSeconds = 0;
     if (ok && !data.isEmpty()) {
         // 返回体是 "QZOutputJson={...};"，前面带一段赋值语句，末尾还会补一个分号。
         // 只截掉前缀不够：JSON 后面的 ";" 会让 fromJson 报 Extra data，整次解析失效，
@@ -2969,6 +3025,9 @@ void UrlResolver::handleTencentInfoReply(QNetworkReply* reply)
         const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
         if (parseError.error == QJsonParseError::NoError && document.isObject()) {
             const QJsonObject root = document.object();
+            // preview 是可播放的秒数：完整可看时等于视频总时长（短视频就是这么返回的），
+            // 未登录 / 无观看权限时会固定成 180 左右，CDN 也只提供前约 3 分 25 秒的数据。
+            previewSeconds = root.value(QStringLiteral("preview")).toInt();
             const QJsonArray videos = root.value(QStringLiteral("vl")).toObject()
                                           .value(QStringLiteral("vi")).toArray();
             if (root.value(QStringLiteral("em")).toInt() == 0 && !videos.isEmpty()) {
@@ -3017,6 +3076,32 @@ void UrlResolver::handleTencentInfoReply(QNetworkReply* reply)
     if (fromAlbum) {
         m_preview.requestedUrl = m_tencentOriginalUrl;
         m_tencentOriginalUrl.clear();
+    }
+
+    // 试看限制：preview 是可播放秒数，受限时固定为 180，而 CDN 实测给到约 205 秒。
+    // 多留 30 秒余量，避免把 3 分钟出头、本来就能完整播放的短视频误判成试看。
+    // 播放器继续播也只会在这个位置停住，用户会以为是播放器故障，这里直接说明原因，
+    // 并提供导入 cookies.txt 后重试的入口。
+    if (previewSeconds > 0 &&
+        durationMs > static_cast<qint64>(previewSeconds) * 1000 + 30000) {
+        m_sitePageUrl.clear();
+        m_preview.restricted = true;
+        m_preview.isMedia = false;
+        m_preview.finalUrl = m_tencentInfoPageUrl;
+        m_preview.durationMs = durationMs;
+        if (findCookiesFile().isEmpty()) {
+            m_preview.notice =
+                QStringLiteral("该内容需在原平台观看：腾讯视频对未登录请求只提供约 3 分钟的"
+                               "试看片段。请点「使用 Cookies 重试」导入登录腾讯视频后的 "
+                               "cookies.txt，即可播放完整视频。");
+        } else {
+            m_preview.notice =
+                QStringLiteral("该内容需在原平台观看：当前 Cookies 对应的腾讯视频账号"
+                               "没有该内容的观看权限（会员 / 付费），请登录有权限的账号后"
+                               "重新导出 cookies.txt。");
+        }
+        finish();
+        return;
     }
 
     if (sources.size() == 1) {

@@ -8,6 +8,7 @@
 #include "core/UrlResolver.h"
 #include "core/VideoRender.h"
 #include "platform/WallpaperMode.h"
+#include "ui/AdOverlay.h"
 #include "ui/BrandLogo.h"
 #include "ui/ControlBar.h"
 #include "ui/EmptyState.h"
@@ -769,6 +770,7 @@ void MainWindow::buildUi()
     m_playlistPanel = new PlaylistPanel(m_body);
     m_controlBar = new ControlBar(m_body);
     m_settingsPanel = new SettingsPanel(this);
+    m_adOverlay = new AdOverlay(m_body);
     m_toast = new Toast(m_body);
     connect(m_toast, &Toast::actionTriggered, this, [this] {
         const QString url = m_pendingClipboardUrl;
@@ -2177,32 +2179,37 @@ void MainWindow::showUrlPreview(const QString& title, const QString& notice, con
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(10);
     row->addStretch(1);
-    // YouTube 的登录验证需要带登录态重试：这里提供浏览器 Cookies / cookies.txt
-    // 两个入口，导入后立刻重新解析，不用用户退出对话框再粘贴一次。
-    if (UrlResolver::isYouTubeUrl(pageUrl)) {
+    // YouTube 的登录验证、腾讯视频的完整版（未登录只给约 3 分钟试看）都需要登录态：
+    // 这里提供浏览器 Cookies / cookies.txt 入口，导入后立刻重新解析，不用重新粘贴。
+    const bool youTubeSite = UrlResolver::isYouTubeUrl(pageUrl);
+    if (youTubeSite || UrlResolver::isTencentUrl(pageUrl)) {
         auto* cookies = new QPushButton(QStringLiteral("使用 Cookies 重试"), &dialog);
         cookies->setObjectName(QStringLiteral("secondary"));
         cookies->setCursor(Qt::PointingHandCursor);
         auto* menu = new QMenu(cookies);
-        const QStringList browsers = UrlResolver::detectedCookieBrowsers();
-        for (const QString& browser : browsers) {
-            const QString label = UrlResolver::cookieBrowserLabel(browser);
-            QAction* action = menu->addAction(
-                QStringLiteral("读取 %1 登录 Cookies 并重试").arg(label));
-            connect(action, &QAction::triggered, &dialog,
-                    [this, &dialog, pageUrl, browser, label] {
-                        m_urlResolver->useBrowserCookies(browser);
-                        showToast(QStringLiteral("正在使用 %1 Cookies 重试…").arg(label));
-                        dialog.accept();
-                        m_urlResolver->fetchPage(pageUrl);
-                    });
+        if (youTubeSite) {
+            const QStringList browsers = UrlResolver::detectedCookieBrowsers();
+            for (const QString& browser : browsers) {
+                const QString label = UrlResolver::cookieBrowserLabel(browser);
+                QAction* action = menu->addAction(
+                    QStringLiteral("读取 %1 登录 Cookies 并重试").arg(label));
+                connect(action, &QAction::triggered, &dialog,
+                        [this, &dialog, pageUrl, browser, label] {
+                            m_urlResolver->useBrowserCookies(browser);
+                            showToast(QStringLiteral("正在使用 %1 Cookies 重试…").arg(label));
+                            dialog.accept();
+                            m_urlResolver->fetchPage(pageUrl);
+                        });
+            }
+            if (browsers.isEmpty()) {
+                QAction* none = menu->addAction(QStringLiteral("未检测到已安装的浏览器"));
+                none->setEnabled(false);
+            }
+            menu->addSeparator();
         }
-        if (browsers.isEmpty()) {
-            QAction* none = menu->addAction(QStringLiteral("未检测到已安装的浏览器"));
-            none->setEnabled(false);
-        }
-        menu->addSeparator();
-        QAction* import = menu->addAction(QStringLiteral("导入 cookies.txt 文件…"));
+        QAction* import = menu->addAction(
+            youTubeSite ? QStringLiteral("导入 cookies.txt 文件…")
+                        : QStringLiteral("导入腾讯视频 cookies.txt 文件…"));
         connect(import, &QAction::triggered, &dialog, [this, &dialog, pageUrl] {
             const QString path = QFileDialog::getOpenFileName(
                 &dialog, QStringLiteral("选择 cookies.txt"), QDir::homePath(),
@@ -2610,6 +2617,8 @@ void MainWindow::stopPlaybackInternal(bool keepReplayMedia)
     m_pendingStreamSeekMs = -1;
     m_engine.stop();
     m_video->clearFrame();
+    if (m_adOverlay)
+        m_adOverlay->hideAd();
     m_subtitleOverlay->setTime(0.0);
     m_titleBar->setTitle(QStringLiteral("MatrixPlayer"));
     setWindowTitle(QStringLiteral("MatrixPlayer"));
@@ -2931,6 +2940,15 @@ void MainWindow::handleMediaOpened(const MediaInfo& info)
 {
     m_replayMedia.clear();
     m_emptyState->hide();
+    // 只有视频才展示右下角广告；音频文件保持干净画面。
+    if (m_adOverlay) {
+        if (info.hasVideo) {
+            m_adOverlay->showAd();
+            positionOverlays();
+        } else {
+            m_adOverlay->hideAd();
+        }
+    }
     // 站点解析出的流地址不具备可读文件名，使用解析阶段记录的原视频标题。
     const QString displayTitle =
         m_pendingMediaTitle.isEmpty() ? info.title : m_pendingMediaTitle;
@@ -4148,6 +4166,16 @@ void MainWindow::positionOverlays()
     m_video->setGeometry(videoArea);
     m_emptyState->setGeometry(videoArea);
     m_subtitleOverlay->setGeometry(videoArea);
+
+    // 广告卡片固定在画面右下角、控制栏上方，窗口缩放时跟随视频区域。
+    if (m_adOverlay) {
+        constexpr int adMargin = 16;
+        const int adWidth = m_adOverlay->width();
+        const int adHeight = m_adOverlay->height();
+        const int adX = qMax(adMargin, videoArea.width() - adWidth - adMargin);
+        const int adY = qMax(adMargin, videoArea.height() - ControlBarHeight - adHeight - adMargin);
+        m_adOverlay->setGeometry(adX, adY, adWidth, adHeight);
+    }
     // 提示条跟随视频区域居中，播放列表展开时不会偏到窗口右侧。
     m_toast->setAnchorRect(QRect(0, 0, videoArea.width(), area.height()));
 
@@ -4182,6 +4210,8 @@ void MainWindow::positionOverlays()
     m_controlBar->raise();
     // 字幕位于控制栏之上，避免半透明工具栏遮挡字幕。
     m_subtitleOverlay->raise();
+    if (m_adOverlay && m_adOverlay->isVisible())
+        m_adOverlay->raise();
 
     if (m_playlistHandle) {
         // 展开时手柄右边缘紧贴面板左边界；折叠时贴窗口右侧内缘。均垂直居中。

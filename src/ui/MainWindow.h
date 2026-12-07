@@ -12,6 +12,7 @@
 #include <atomic>
 #include <memory>
 
+class AdOverlay;
 class ControlBar;
 class EmptyState;
 class IconButton;
@@ -188,6 +189,8 @@ private:
     ControlBar* m_controlBar = nullptr;
     SettingsPanel* m_settingsPanel = nullptr;
     Toast* m_toast = nullptr;
+    // 播放时浮在画面右下角的广告卡片，可手动关闭。
+    AdOverlay* m_adOverlay = nullptr;
     UrlResolver* m_urlResolver = nullptr;
     // 种子 / 磁力链接：顺序下载 + 边下边播。
     TorrentEngine* m_torrent = nullptr;

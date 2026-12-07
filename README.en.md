@@ -30,6 +30,7 @@ A cross-platform local video player built with **Qt 6 QWidget + FFmpeg + SDL2 + 
 - [Packaging notes](#packaging-notes)
 - [Not implemented yet](#not-implemented-yet)
 - [Open-source components and acknowledgements](#open-source-components-and-acknowledgements)
+- [Donate](#donate)
 - [License](#license)
 
 ## Features
@@ -421,6 +422,14 @@ This project stands on the shoulders of several open-source projects. Many thank
 - **Boundaries**: only public content is resolved; playlists are not expanded and login, membership, payment or DRM are never bypassed. Such content only shows “watch on the original platform”.
 - **Verification and updates**: checksums of the bundled executable are in `tools/SHA2-256SUMS`; replacing `tools/yt-dlp.exe` with a newer upstream release keeps up with site API changes.
 - **Acknowledgement**: thanks to the yt-dlp authors and community volunteers who maintain extractors for a huge number of sites. Without this project, supporting Bilibili / YouTube and similar platforms at this cost would not be possible.
+
+## Donate
+
+If MatrixPlayer has been useful to you, you are welcome to support ongoing maintenance with an Alipay tip.
+
+<img src="screenshots/alipay-qr.png" alt="Alipay donation QR code" width="240">
+
+> This is a placeholder image at `screenshots/alipay-qr.png`. Once a real payment QR code is available, just replace that file (keeping the same file name) and no documentation changes are needed.
 
 ## License
 
