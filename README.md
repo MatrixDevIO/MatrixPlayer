@@ -438,8 +438,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 
 <img src="screenshots/alipay-qr.png" alt="支付宝打赏二维码" width="240">
 
-> 当前为占位图片，路径为 `screenshots/alipay-qr.png`。拿到真实收款码后直接替换该文件（保持文件名不变）即可，文档无需改动。
-
 ## 许可证
 
 本项目以 **GNU General Public License v3.0** 发布，完整协议见根目录 [LICENSE](LICENSE)。

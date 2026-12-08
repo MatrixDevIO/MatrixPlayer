@@ -429,8 +429,6 @@ If MatrixPlayer has been useful to you, you are welcome to support ongoing maint
 
 <img src="screenshots/alipay-qr.png" alt="Alipay donation QR code" width="240">
 
-> This is a placeholder image at `screenshots/alipay-qr.png`. Once a real payment QR code is available, just replace that file (keeping the same file name) and no documentation changes are needed.
-
 ## License
 
 This project is released under the **GNU General Public License v3.0**; the full text is in [LICENSE](LICENSE). The bundled `tools/yt-dlp.exe` comes from the official [yt-dlp](https://github.com/yt-dlp/yt-dlp) release (Unlicense / public domain); its checksum is provided in `tools/SHA2-256SUMS`.
