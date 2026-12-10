@@ -133,6 +133,10 @@ private:
     void setPlaylistCollapsed(bool collapsed, bool animate = true);
     // 拖动播放列表左边界调整宽度（拖动状态在 eventFilter 中维护）。
     void finishPlaylistResize();
+    // 分隔条光标反馈：只用全局光标位置重算，不依赖 MouseMove
+    // （很多子控件未开 mouseTracking，鼠标移过去时 Qt 不投递 MouseMove）。
+    void updatePlaylistResizeCursor();
+    void endPlaylistResize(bool saveWidth);
     int clampPlaylistWidth(int width) const;
     void toggleFullscreen();
     void setFullscreen(bool fullscreen);
@@ -309,6 +313,7 @@ private:
     // 播放列表左边缘的拖动分隔条。
     QWidget* m_playlistGrip = nullptr;
     bool m_playlistResizing = false;
+    bool m_playlistResizeCursorActive = false;
     int m_resizeStartGlobalX = 0;
     int m_resizeStartWidth = 0;
     bool m_handleHoverShown = false;

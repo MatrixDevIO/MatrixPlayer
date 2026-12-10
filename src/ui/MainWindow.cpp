@@ -3284,6 +3284,61 @@ void MainWindow::finishPlaylistResize()
     QSettings().setValue(QStringLiteral("ui/playlistWidth"), m_playlistPreferredWidth);
 }
 
+// 分隔条光标不能只在 MouseMove 里 set/unset：Qt 对未开启 mouseTracking 的
+// 子控件（播放列表面板头部、按钮、QListWidget 之外的区域等）不投递 MouseMove，
+// 鼠标从分隔条移过去时 unsetCursor() 根本不会执行，左右箭头光标就会一直粘在
+// m_body 上。这里改用全局光标位置重算，由 Enter/Leave 等必定投递的事件驱动。
+void MainWindow::updatePlaylistResizeCursor()
+{
+    if (!m_body)
+        return;
+
+    const bool usable = m_playlistVisible && !m_playlistCollapsed && !isFullscreenState();
+    bool hovered = false;
+    if (usable) {
+        if (m_playlistResizing) {
+            // 拖拽过程中保持调宽光标，即使鼠标暂时移出窗口。
+            hovered = true;
+        } else {
+            const QPoint global = QCursor::pos();
+            // 鼠标移出窗口（或切到其他窗口）后不再保留分隔条光标。
+            if (frameGeometry().contains(global)) {
+                const QPoint local = m_body->mapFromGlobal(global);
+                const int edge = m_body->width() - clampPlaylistWidth(m_playlistWidth);
+                hovered = qAbs(local.x() - edge) <= 4;
+            }
+        }
+    }
+
+    if (hovered == m_playlistResizeCursorActive)
+        return;
+
+    m_playlistResizeCursorActive = hovered;
+    if (hovered)
+        m_body->setCursor(Qt::SplitHCursor);
+    else
+        m_body->unsetCursor();
+    if (auto* grip = static_cast<PlaylistResizeGrip*>(m_playlistGrip))
+        grip->setHovered(hovered);
+}
+
+void MainWindow::endPlaylistResize(bool saveWidth)
+{
+    if (!m_playlistResizing)
+        return;
+    m_playlistResizing = false;
+    if (m_body) {
+        m_body->unsetCursor();
+        m_playlistResizeCursorActive = false;
+    }
+    if (auto* grip = static_cast<PlaylistResizeGrip*>(m_playlistGrip))
+        grip->setActive(false);
+    if (saveWidth)
+        finishPlaylistResize();
+    // 松手瞬间重新判断一次：仍停在分隔条上就保持调宽光标，否则还原。
+    updatePlaylistResizeCursor();
+}
+
 void MainWindow::setPlaylistCollapsed(bool collapsed, bool animate)
 {
     m_playlistCollapsed = collapsed;
@@ -4232,10 +4287,42 @@ void MainWindow::positionOverlays()
     if (m_playlistHandle && m_playlistHandle->isVisible())
         m_playlistHandle->raise();
     m_toast->raise();
+    // 折叠 / 隐藏 / 全屏 / 几何变化后，分隔条可能已不在鼠标下方，立即还原光标。
+    updatePlaylistResizeCursor();
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    // ---------------------------------------------------------------------
+    // 分隔条光标：Enter / Leave 不依赖 mouseTracking，鼠标进出任何子控件都会
+    // 投递，因此用它来驱动光标重算，避免移出调宽区域后左右箭头一直不还原。
+    // ---------------------------------------------------------------------
+    switch (event->type()) {
+    case QEvent::Enter:
+    case QEvent::Leave:
+    case QEvent::HoverMove:
+    case QEvent::WindowActivate:
+    case QEvent::WindowDeactivate:
+        updatePlaylistResizeCursor();
+        break;
+    default:
+        break;
+    }
+
+    // 拖到窗口外松手、或窗口失焦时，MouseButtonRelease 可能不会落到本窗口；
+    // 兜底结束调宽，避免 m_playlistResizing 与光标一起卡死。
+    if (m_playlistResizing &&
+        (event->type() == QEvent::WindowDeactivate ||
+         (event->type() == QEvent::MouseButtonRelease &&
+          static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton))) {
+        const bool release = event->type() == QEvent::MouseButtonRelease;
+        endPlaylistResize(true);
+        if (release) {
+            event->accept();
+            return true;
+        }
+    }
+
     if (watched == m_body && event->type() == QEvent::Resize) {
         positionOverlays();
         return false;
@@ -4280,6 +4367,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                 if (grip)
                     grip->setActive(true);
                 m_body->setCursor(Qt::SplitHCursor);
+                m_playlistResizeCursorActive = true;
                 event->accept();
                 return true;
             }
@@ -4299,15 +4387,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                 event->accept();
                 return true;
             }
-            if (m_playlistResizing && event->type() == QEvent::MouseButtonRelease) {
-                m_playlistResizing = false;
-                if (grip)
-                    grip->setActive(false);
-                m_body->unsetCursor();
-                finishPlaylistResize();
-                event->accept();
-                return true;
-            }
+            // 松开左键由 eventFilter 开头的兜底统一处理（窗口外松手也能结束）。
             if (event->type() == QEvent::MouseButtonDblClick && nearEdge) {
                 // 双击边界恢复默认宽度。
                 if (m_playlistAnim) {
@@ -4322,14 +4402,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                 event->accept();
                 return true;
             }
-            if (event->type() == QEvent::MouseMove && !m_playlistResizing) {
-                if (grip)
-                    grip->setHovered(nearEdge);
-                if (nearEdge)
-                    m_body->setCursor(Qt::SplitHCursor);
-                else
-                    m_body->unsetCursor();
-            }
+            if (event->type() == QEvent::MouseMove && !m_playlistResizing)
+                updatePlaylistResizeCursor();
         }
     }
 
