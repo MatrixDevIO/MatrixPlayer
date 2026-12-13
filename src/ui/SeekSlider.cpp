@@ -109,7 +109,7 @@ void SeekSlider::paintEvent(QPaintEvent* event)
         const double thumbRadius = m_dragging ? 6.5 : (m_hovered ? 5.5 : 4.0);
         const QPointF center(progressX, track.center().y());
         if (m_hovered || m_dragging) {
-            painter.setBrush(QColor(124, 92, 255, 60));
+            painter.setBrush(Theme::withAlpha(Theme::accent(), 60));
             painter.drawEllipse(center, thumbRadius + 4.0, thumbRadius + 4.0);
         }
         painter.setBrush(QColor(255, 255, 255));

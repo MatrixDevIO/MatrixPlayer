@@ -2,10 +2,13 @@
 
 #include "core/PlayerEngine.h"
 #include "core/PlaylistManager.h"
+#include "core/MusicMetadata.h"
 #include "core/UrlResolver.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHash>
+#include <QList>
 #include <QMainWindow>
 #include <QString>
 
@@ -16,6 +19,8 @@ class AdOverlay;
 class ControlBar;
 class EmptyState;
 class IconButton;
+class MediaSession;
+class MusicView;
 class PlaylistPanel;
 class SettingsPanel;
 class SubtitleOverlay;
@@ -35,6 +40,7 @@ class QVBoxLayout;
 class QThreadPool;
 class UrlResolver;
 class TorrentEngine;
+class ArchiveEngine;
 
 class QVariantAnimation;
 
@@ -50,6 +56,9 @@ public:
     // 种子 / 磁力链接：加入播放列表分组，边下边播。
     void playTorrent(const QString& source, int fileIndex = -1);
     void playTorrentFile(const QString& token, const QString& title);
+    // 压缩包：展开展示内部音视频列表，选中后解压并播放。
+    void playArchive(const QString& archivePath, int fileIndex = -1);
+    void playArchiveFile(const QString& token, const QString& title);
     bool enterWallpaperMode();
     void exitWallpaperMode(bool showWindow = true);
     bool isWallpaperMode() const { return m_wallpaperMode; }
@@ -136,11 +145,19 @@ private:
     // 分隔条光标反馈：只用全局光标位置重算，不依赖 MouseMove
     // （很多子控件未开 mouseTracking，鼠标移过去时 Qt 不投递 MouseMove）。
     void updatePlaylistResizeCursor();
+    // Enter / Leave / HoverMove 在窗口缩放时会成批涌入，合并成一次重算，
+    // 避免每个事件都做 QCursor::pos() 系统调用与分隔条重绘。
+    void schedulePlaylistResizeCursorUpdate();
     void endPlaylistResize(bool saveWidth);
     int clampPlaylistWidth(int width) const;
     void toggleFullscreen();
     void setFullscreen(bool fullscreen);
     void toggleMaximized();
+    // 最大化 / 还原的几何过渡：窗口在普通状态下滑到目标矩形，动画结束后再落定系统状态。
+    void startWindowGeometryAnimation(const QRect& target, bool maximizeAtEnd);
+    // 由高精度定时器逐帧推进，节奏跟随屏幕刷新率。
+    void advanceWindowAnimation();
+    void finishWindowAnimation();
 
     void showSpeedMenu(const QPoint& globalPos);
     void showQualityMenu(const QPoint& globalPos);
@@ -156,10 +173,18 @@ private:
     void showPlaylistItemMenu(int index, const QPoint& globalPos);
     void showVideoContextMenu(const QPoint& globalPos);
     void showSettingsPanel();
+    // 应用颜色主题：重建全局样式表并刷新自绘控件，选中结果写入设置。
+    void setUiTheme(const QString& id, bool announce);
 
     void takeScreenshot();
     void handlePlaybackFinished();
     void handleMediaOpened(const MediaInfo& info);
+    // 音乐播放模式：无视频轨的媒体换成封面 + 曲目信息的画面。
+    void setMusicMode(bool music);
+    void loadMusicMetadata(const QString& path);
+    void applyMusicMetadata(const MusicMetadata& metadata);
+    // 把当前曲目信息同步给任务栏缩略图按钮与系统媒体传输控制。
+    void updateMediaSession();
     // 边下边播的缓冲完成后再拖动：切到已下载的本地文件，从目标位置继续。
     void switchToStreamCache(qint64 positionMs);
     void handleVideoFrame(const QImage& image, double aspect);
@@ -186,6 +211,15 @@ private:
     QWidget* m_body = nullptr;
     QVBoxLayout* m_rootLayout = nullptr;
     VideoRender* m_video = nullptr;
+    // 音乐播放模式的画面（圆形封面 + 曲目信息），与视频渲染互斥显示。
+    MusicView* m_musicView = nullptr;
+    bool m_musicMode = false;
+    MusicMetadata m_musicMetadata;
+    // 曲目标签 / 封面读取在后台线程进行，用代号丢弃过期结果。
+    QThreadPool* m_musicPool = nullptr;
+    quint64 m_musicLoadGeneration = 0;
+    // 任务栏缩略图按钮与系统媒体传输控制。
+    MediaSession* m_mediaSession = nullptr;
     SubtitleOverlay* m_subtitleOverlay = nullptr;
     EmptyState* m_emptyState = nullptr;
     TitleBar* m_titleBar = nullptr;
@@ -202,6 +236,10 @@ private:
     int m_pendingTorrentFileIndex = -1;
     // 当前种子给出的本地流地址（playDirect 里用来区分「种子自己的流」和别的直链）。
     QString m_torrentStreamUrl;
+    // 压缩包：读取目录 → 解压选中条目 → 交给播放器。
+    ArchiveEngine* m_archive = nullptr;
+    QString m_archiveSource;
+    int m_pendingArchiveFileIndex = -1;
     QString m_lastClipboardUrl;
     QString m_pendingClipboardUrl;
     QString m_pendingMediaTitle;
@@ -284,6 +322,21 @@ private:
     QRect restoreTargetGeometry() const;
     // 窗口状态切换过程中屏蔽普通几何快照，防止把全屏/最大化尺寸记成普通尺寸。
     bool m_windowTransition = false;
+    // 最大化 / 还原过渡动画（nullptr 表示当前没有过渡）。
+    // QVariantAnimation 依赖 Qt 动画框架约 16ms 的统一定时器，高刷屏上仍只有
+    // 60fps；改用 PreciseTimer 按屏幕刷新率驱动，帧数明显提升。
+    QTimer* m_windowAnimTimer = nullptr;
+    QRect m_windowAnimStart;
+    QRect m_windowAnimTarget;
+    QElapsedTimer m_windowAnimClock;
+    int m_windowAnimDurationMs = 180;
+    int m_windowAnimFrames = 0;
+    qint64 m_windowAnimGeometryMs = 0;
+    qint64 m_windowAnimMaxGeometryMs = 0;
+    qint64 m_windowAnimLastTickMs = 0;
+    qint64 m_windowAnimMaxGapMs = 0;
+    double m_windowAnimRefreshHz = 60.0;
+    bool m_windowAnimMaximize = false;
 
     bool m_playlistVisible = true;
     bool m_playlistVisibleBeforeFullscreen = true;
@@ -314,6 +367,12 @@ private:
     QWidget* m_playlistGrip = nullptr;
     bool m_playlistResizing = false;
     bool m_playlistResizeCursorActive = false;
+    bool m_cursorRefreshPending = false;
+    // 布局状态快照（几何 + 各覆盖层状态）：状态没变就跳过整轮覆盖层重排，
+    // 缩放动画里 eventFilter 与显式调用常在同一帧重复触发 positionOverlays。
+    QList<int> m_lastOverlayKey;
+    // 边缘缩放光标去重，避免每次 MouseMove 都 setCursor。
+    Qt::CursorShape m_edgeCursor = Qt::ArrowCursor;
     int m_resizeStartGlobalX = 0;
     int m_resizeStartWidth = 0;
     bool m_handleHoverShown = false;

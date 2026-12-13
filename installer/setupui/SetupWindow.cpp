@@ -422,7 +422,17 @@ void SetupWindow::buildUi()
     layout->setContentsMargins(46, 26, 46, 20);
     layout->setSpacing(0);
 
-    auto* header = new QWidget(page);
+    // 内容包在弹性容器里：空闲时接近撑满页面、按钮区贴底；
+    // 安装过程中隐藏项收起后，剩余内容自动垂直居中。
+    layout->addStretch(1);
+
+    auto* content = new QWidget(page);
+    content->setAttribute(Qt::WA_NoSystemBackground);
+    auto* contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(0, 0, 0, 0);
+    contentLayout->setSpacing(0);
+
+    auto* header = new QWidget(content);
     header->setAttribute(Qt::WA_NoSystemBackground);
     auto* headerLayout = new QVBoxLayout(header);
     headerLayout->setContentsMargins(0, 0, 0, 0);
@@ -446,13 +456,13 @@ void SetupWindow::buildUi()
     headerLayout->addWidget(intro);
     headerLayout->addSpacing(14);
 
-    layout->addWidget(header);
+    contentLayout->addWidget(header);
 
-    m_carousel = new FeatureCarousel(page);
-    layout->addWidget(m_carousel);
-    layout->addSpacing(14);
+    m_carousel = new FeatureCarousel(content);
+    contentLayout->addWidget(m_carousel);
+    contentLayout->addSpacing(14);
 
-    m_selector = new QWidget(page);
+    m_selector = new QWidget(content);
     m_selector->setAttribute(Qt::WA_NoSystemBackground);
     auto* selectorLayout = new QHBoxLayout(m_selector);
     selectorLayout->setContentsMargins(0, 0, 0, 0);
@@ -475,35 +485,39 @@ void SetupWindow::buildUi()
     selectorLayout->addWidget(dirLabel);
     selectorLayout->addWidget(m_dirEdit, 1);
     selectorLayout->addWidget(m_browseButton);
-    layout->addWidget(m_selector);
+    contentLayout->addWidget(m_selector);
 
-    layout->addSpacing(6);
+    contentLayout->addSpacing(6);
     m_assocCheck = new CheckRow(
-        QStringLiteral("关联常见视频格式（mp4 / mkv / avi 等），双击即可播放"), page);
+        QStringLiteral("关联常见视频格式（mp4 / mkv / avi 等），双击即可播放"), content);
     m_assocCheck->setChecked(true);
-    layout->addWidget(m_assocCheck, 0, Qt::AlignHCenter);
+    contentLayout->addWidget(m_assocCheck, 0, Qt::AlignHCenter);
 
-    layout->addSpacing(8);
+    contentLayout->addSpacing(8);
     m_error = makeLabel(QString(), QStringLiteral("color:#FF8A9A;font-size:12px;"
                                                   "background:transparent;"),
-                        page, true);
+                        content, true);
     m_error->setAlignment(Qt::AlignHCenter);
     m_error->hide();
-    layout->addWidget(m_error);
+    contentLayout->addWidget(m_error);
 
-    m_progress = new ProgressStrip(page);
+    m_progress = new ProgressStrip(content);
     m_progress->hide();
-    layout->addWidget(m_progress);
-    layout->addSpacing(6);
+    contentLayout->addWidget(m_progress);
+    contentLayout->addSpacing(10);
 
     m_status = makeLabel(QStringLiteral("正在安装，请稍候…"),
                          QStringLiteral("color:#8E98AE;font-size:12px;"
                                         "background:transparent;"),
-                         page);
+                         content);
     m_status->setAlignment(Qt::AlignHCenter);
     m_status->hide();
-    layout->addWidget(m_status);
-    layout->addSpacing(8);
+    contentLayout->addWidget(m_status);
+
+    layout->addWidget(content);
+
+    // 按钮区固定在面板底部：「取消安装」不随内容收起而上浮。
+    layout->addStretch(1);
 
     auto* footer = new QHBoxLayout;
     footer->setContentsMargins(0, 0, 0, 0);
@@ -516,7 +530,6 @@ void SetupWindow::buildUi()
     footer->addWidget(m_installButton);
     footer->addStretch(1);
     layout->addLayout(footer);
-    layout->addStretch(1);
 
     m_stack->addWidget(page);
     m_stack->addWidget(createSuccessPage());
@@ -542,7 +555,7 @@ QWidget* SetupWindow::createSuccessPage()
     check->setFixedSize(84, 84);
     check->setAlignment(Qt::AlignCenter);
     check->setStyleSheet(QStringLiteral(
-        "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #9B7BFF,stop:1 #35CFFF);"
+        "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #4ADE80,stop:1 #16A34A);"
         "border-radius:42px;color:#FFFFFF;font-size:42px;font-weight:700;"));
     layout->addWidget(check, 0, Qt::AlignHCenter);
 
@@ -560,7 +573,8 @@ QWidget* SetupWindow::createSuccessPage()
     auto* launchCheck = new CheckRow(QStringLiteral("立即启动"), page);
     layout->addWidget(launchCheck, 0, Qt::AlignHCenter);
 
-    layout->addStretch(1);
+    // 上方留白小于下方，成功内容整体上移一档，「完成」按钮仍在底部。
+    layout->addStretch(2);
 
     auto* footer = new QHBoxLayout;
     footer->setContentsMargins(0, 0, 0, 0);
@@ -570,6 +584,7 @@ QWidget* SetupWindow::createSuccessPage()
     footer->addWidget(doneButton);
     footer->addStretch(1);
     layout->addLayout(footer);
+    layout->addSpacing(24);
 
     connect(doneButton, &QAbstractButton::clicked, this, [this, launchCheck] {
         if (launchCheck->isChecked())

@@ -15,11 +15,15 @@ class SettingsPanel : public QFrame {
 public:
     explicit SettingsPanel(QWidget* parent = nullptr);
 
+    // 主题切换后重建弹层底色。
+    void refreshTheme();
+
     void showPicture(const QPoint& anchor, int brightness, int contrast, int saturation);
     void showSubtitle(const QPoint& anchor, double fontScale, const QColor& color,
                       bool colorOverride, int position, double offsetPercent,
                       bool enabled, double outlineScale, bool outlineOverride);
-    void showGeneral(const QPoint& anchor, bool hardware, bool showIntro);
+    void showGeneral(const QPoint& anchor, bool hardware, bool showIntro,
+                     const QString& themeId);
 
 signals:
     void pictureChanged(int brightness, int contrast, int saturation);
@@ -29,8 +33,11 @@ signals:
     void subtitleOutlineChanged(double scale, bool overrideEnabled);
     void hardwareChanged(bool enabled);
     void introChanged(bool enabled);
+    // 颜色主题：id 对应 Theme::paletteId。
+    void themeSelected(const QString& id);
 
 private:
+    void applyTheme();
     void clearContent();
     void positionPanel(const QPoint& anchor);
     QWidget* makeSliderRow(const QString& label, int minimum, int maximum, int value,

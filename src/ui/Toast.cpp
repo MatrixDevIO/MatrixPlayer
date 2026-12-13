@@ -1,5 +1,7 @@
 #include "ui/Toast.h"
 
+#include "ui/Theme.h"
+
 #include <QEasingCurve>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
@@ -24,10 +26,11 @@ Toast::Toast(QWidget* parent)
     m_actionButton->setCursor(Qt::PointingHandCursor);
     m_actionButton->setFocusPolicy(Qt::NoFocus);
     m_actionButton->setStyleSheet(QStringLiteral(
-        "QPushButton { background: transparent; border: none; color: #B9A6FF;"
+        "QPushButton { background: transparent; border: none; color: %1;"
         " font-size: 13px; font-weight: 600; padding: 2px 4px; }"
         "QPushButton:hover { color: #FFFFFF; }"
-        "QPushButton:pressed { color: #D7CCFF; }"));
+        "QPushButton:pressed { color: %2; }")
+        .arg(Theme::accent().lighter(135).name(), Theme::accent().lighter(115).name()));
     m_actionButton->hide();
     connect(m_actionButton, &QPushButton::clicked, this, [this] {
         if (m_hideTimer)
@@ -141,7 +144,7 @@ void Toast::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing, true);
     QPainterPath path;
     path.addRoundedRect(rect().adjusted(1, 1, -1, -1), 14, 14);
-    painter.fillPath(path, QColor(24, 27, 36, 236));
+    painter.fillPath(path, Theme::withAlpha(Theme::elevated().lighter(104), 236));
 
     QPen pen(QColor(255, 255, 255, 30));
     pen.setWidthF(1.0);

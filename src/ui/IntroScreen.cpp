@@ -191,16 +191,16 @@ void IntroScreen::paintEvent(QPaintEvent*)
 
     // Ambient light.
     QRadialGradient violet(logoCenter + QPointF(-w * 0.18, -h * 0.12), w * 0.62);
-    violet.setColorAt(0.0, QColor(124, 92, 255, static_cast<int>(88 * intro)));
-    violet.setColorAt(0.6, QColor(124, 92, 255, static_cast<int>(20 * intro)));
-    violet.setColorAt(1.0, QColor(124, 92, 255, 0));
+    violet.setColorAt(0.0, Theme::withAlpha(Theme::accent(), static_cast<int>(88 * intro)));
+    violet.setColorAt(0.6, Theme::withAlpha(Theme::accent(), static_cast<int>(20 * intro)));
+    violet.setColorAt(1.0, Theme::withAlpha(Theme::accent(), 0));
     painter.setPen(Qt::NoPen);
     painter.setBrush(violet);
     painter.drawRect(card);
 
     QRadialGradient cyan(logoCenter + QPointF(w * 0.24, h * 0.24), w * 0.5);
-    cyan.setColorAt(0.0, QColor(53, 207, 255, static_cast<int>(52 * intro)));
-    cyan.setColorAt(1.0, QColor(53, 207, 255, 0));
+    cyan.setColorAt(0.0, Theme::withAlpha(Theme::accentSecondary(), static_cast<int>(52 * intro)));
+    cyan.setColorAt(1.0, Theme::withAlpha(Theme::accentSecondary(), 0));
     painter.setBrush(cyan);
     painter.drawRect(card);
 
@@ -222,7 +222,7 @@ void IntroScreen::paintEvent(QPaintEvent*)
                              58.0 + std::sin(t * 1.4 + i) * 5.0;
         const QPointF position(logoCenter.x() + std::cos(baseAngle) * radius,
                                logoCenter.y() + std::sin(baseAngle) * radius * 0.72);
-        const QColor color = (i % 3 == 0) ? QColor(53, 207, 255) : QColor(150, 130, 255);
+        const QColor color = (i % 3 == 0) ? Theme::accentSecondary() : Theme::accent().lighter(115);
         QColor dot = color;
         dot.setAlpha(static_cast<int>((1.0 - entry) * 130 + 26));
         painter.setPen(Qt::NoPen);
@@ -234,13 +234,13 @@ void IntroScreen::paintEvent(QPaintEvent*)
     // Expanding halo behind the mark.
     const qreal pulse = phase(t, 1.05, 2.2);
     if (pulse > 0.0 && pulse < 1.0) {
-        QColor ring(124, 92, 255);
+        QColor ring = Theme::accent();
         ring.setAlpha(static_cast<int>((1.0 - pulse) * 110));
         painter.setPen(QPen(ring, 1.4));
         painter.setBrush(Qt::NoBrush);
         const qreal radius = logoSize * (0.55 + pulse * 0.75);
         painter.drawEllipse(logoCenter, radius, radius);
-        QColor ring2(53, 207, 255);
+        QColor ring2 = Theme::accentSecondary();
         ring2.setAlpha(static_cast<int>((1.0 - pulse) * 60));
         painter.setPen(QPen(ring2, 1.0));
         painter.drawEllipse(logoCenter, radius * 0.82, radius * 0.82);
@@ -319,9 +319,9 @@ void IntroScreen::paintEvent(QPaintEvent*)
     if (linePhase > 0.0) {
         const qreal lineWidth = 46.0 + 210.0 * easeOutCubic(linePhase);
         QLinearGradient line(w / 2 - lineWidth / 2, 0, w / 2 + lineWidth / 2, 0);
-        line.setColorAt(0.0, QColor(124, 92, 255, 0));
-        line.setColorAt(0.5, QColor(150, 130, 255, 210));
-        line.setColorAt(1.0, QColor(53, 207, 255, 0));
+        line.setColorAt(0.0, Theme::withAlpha(Theme::accent(), 0));
+        line.setColorAt(0.5, Theme::withAlpha(Theme::accent().lighter(115), 210));
+        line.setColorAt(1.0, Theme::withAlpha(Theme::accentSecondary(), 0));
         painter.setPen(QPen(QBrush(line), 1.2));
         painter.drawLine(QPointF(w / 2 - lineWidth / 2, wordBaseline + 72),
                          QPointF(w / 2 + lineWidth / 2, wordBaseline + 72));
@@ -346,7 +346,7 @@ void IntroScreen::paintEvent(QPaintEvent*)
     QLinearGradient border(card.topLeft(), card.bottomRight());
     border.setColorAt(0.0, QColor(255, 255, 255, 38));
     border.setColorAt(0.5, QColor(255, 255, 255, 12));
-    border.setColorAt(1.0, QColor(124, 92, 255, 60));
+    border.setColorAt(1.0, Theme::withAlpha(Theme::accent(), 60));
     painter.setPen(QPen(QBrush(border), 1.2));
     painter.setBrush(Qt::NoBrush);
     painter.drawPath(cardPath);

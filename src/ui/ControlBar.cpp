@@ -141,8 +141,9 @@ ControlBar::ControlBar(QWidget* parent)
     volumePopup->setFocusPolicy(Qt::NoFocus);
     volumePopup->setFixedSize(96, 184);
     volumePopup->setStyleSheet(QStringLiteral(
-        "QFrame#volumePopup{background:rgba(20,23,33,248);"
-        "border:1px solid rgba(255,255,255,28);border-radius:12px;}"));
+        "QFrame#volumePopup{background:%1;"
+        "border:1px solid rgba(255,255,255,28);border-radius:12px;}")
+        .arg(Theme::colorRgba(Theme::elevated().darker(105), 248)));
 
     auto* popupLayout = new QVBoxLayout(volumePopup);
     popupLayout->setContentsMargins(0, 14, 0, 12);
@@ -296,6 +297,17 @@ ControlBar::ControlBar(QWidget* parent)
     reflow();
 }
 
+void ControlBar::refreshTheme()
+{
+    if (m_volumePopup) {
+        m_volumePopup->setStyleSheet(QStringLiteral(
+            "QFrame#volumePopup{background:%1;"
+            "border:1px solid rgba(255,255,255,28);border-radius:12px;}")
+            .arg(Theme::colorRgba(Theme::elevated().darker(105), 248)));
+    }
+    update();
+}
+
 void ControlBar::paintEvent(QPaintEvent* event)
 {
     Q_UNUSED(event);
@@ -324,9 +336,16 @@ void ControlBar::reflow()
         m_qualityButton,  m_speedButton,
     };
 
-    m_wallpaperButton->setVisible(m_wallpaperSupported);
+    m_wallpaperButton->setVisible(m_wallpaperSupported && !m_musicMode);
     for (QWidget* widget : hideOrder) {
-        if (widget != m_wallpaperButton)
+        if (widget == m_wallpaperButton)
+            continue;
+        // 音乐模式下电影相关按钮不出现，也不参与后面的宽度收敛。
+        if (m_musicMode &&
+            (widget == m_screenshotButton || widget == m_subtitleButton
+             || widget == m_qualityButton))
+            widget->hide();
+        else
             widget->show();
     }
 
@@ -512,6 +531,14 @@ void ControlBar::setWallpaperSupported(bool supported)
 void ControlBar::setWallpaperMode(bool active)
 {
     m_wallpaperButton->setChecked(active);
+}
+
+void ControlBar::setMusicMode(bool music)
+{
+    if (m_musicMode == music)
+        return;
+    m_musicMode = music;
+    reflow();
 }
 
 bool ControlBar::eventFilter(QObject* watched, QEvent* event)

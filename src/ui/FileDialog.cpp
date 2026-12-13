@@ -1,5 +1,7 @@
 #include "ui/FileDialog.h"
 
+#include "ui/Theme.h"
+
 #include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
@@ -34,6 +36,12 @@ const QStringList& videoExtensions()
         QStringLiteral("mpg"), QStringLiteral("mpeg"), QStringLiteral("rmvb"),
         QStringLiteral("3gp"), QStringLiteral("m2ts"),
         QStringLiteral("m3u8"), QStringLiteral("m3u"),
+        // 音乐文件：在音乐播放模式中打开
+        QStringLiteral("mp3"), QStringLiteral("flac"), QStringLiteral("wav"),
+        QStringLiteral("aac"), QStringLiteral("m4a"), QStringLiteral("ape"),
+        QStringLiteral("ogg"), QStringLiteral("oga"), QStringLiteral("opus"),
+        QStringLiteral("wma"), QStringLiteral("aiff"), QStringLiteral("aif"),
+        QStringLiteral("mka"),
     };
     return exts;
 }
@@ -47,6 +55,15 @@ bool isTorrentFile(const QFileInfo& info)
 {
     return info.isFile() &&
            info.suffix().compare(QStringLiteral("torrent"), Qt::CaseInsensitive) == 0;
+}
+
+bool isArchiveFile(const QFileInfo& info)
+{
+    if (!info.isFile())
+        return false;
+    const QString suffix = info.suffix().toLower();
+    return suffix == QStringLiteral("zip") || suffix == QStringLiteral("rar") ||
+           suffix == QStringLiteral("7z");
 }
 
 QString humanSize(qint64 bytes)
@@ -187,19 +204,19 @@ public:
         const QRect row = option.rect;
 
         // 行底不透明填充，避免透明 viewport 叠加残影。
-        painter->fillRect(row, QColor(0x12, 0x14, 0x1B));
+        painter->fillRect(row, Theme::field());
 
         const QRectF box = QRectF(row).adjusted(4, 3, -4, -3);
         if (playing) {
             painter->setPen(Qt::NoPen);
-            painter->setBrush(QColor(124, 92, 255, 40));
+            painter->setBrush(Theme::withAlpha(Theme::accent(), 40));
             painter->drawRoundedRect(box, 10, 10);
-            painter->setPen(QPen(QColor(124, 92, 255, 110), 1.0));
+            painter->setPen(QPen(Theme::withAlpha(Theme::accent(), 110), 1.0));
             painter->setBrush(Qt::NoBrush);
             painter->drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
         } else if (selected) {
-            painter->setPen(QPen(QColor(124, 92, 255, 120), 1.0));
-            painter->setBrush(QColor(124, 92, 255, 45));
+            painter->setPen(QPen(Theme::withAlpha(Theme::accent(), 120), 1.0));
+            painter->setBrush(Theme::withAlpha(Theme::accent(), 45));
             painter->drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
         } else if (hovered) {
             painter->setPen(Qt::NoPen);
@@ -422,7 +439,8 @@ QWidget* FileDialog::createToolbar()
 
     m_filterCombo = new QComboBox(bar);
     m_filterCombo->setFixedHeight(34);
-    m_filterCombo->addItem(QStringLiteral("视频文件"));
+    m_filterCombo->addItem(QStringLiteral("媒体文件"));
+    m_filterCombo->addItem(QStringLiteral("压缩包"));
     m_filterCombo->addItem(QStringLiteral("种子文件"));
     m_filterCombo->addItem(QStringLiteral("所有文件"));
     m_filterCombo->setStyleSheet(
@@ -454,7 +472,8 @@ QWidget* FileDialog::createBottomBar()
     m_nameEdit->setStyleSheet(
         QStringLiteral("QLineEdit{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,18);"
                        "border-radius:9px;color:#F2F4FA;padding:0 12px;font-size:13px;}"
-                       "QLineEdit:focus{border-color:#7C5CFF;}"));
+                       "QLineEdit:focus{border-color:%1;}")
+            .arg(Theme::accentHex()));
     connect(m_nameEdit, &QLineEdit::returnPressed, this, &FileDialog::acceptSelection);
     layout->addWidget(m_nameEdit, 1);
 
@@ -492,8 +511,9 @@ void FileDialog::buildUi()
     auto* panel = new QWidget(this);
     panel->setObjectName(QStringLiteral("dialogPanel"));
     panel->setStyleSheet(
-        QStringLiteral("QWidget#dialogPanel{background:#16171D;"
-                       "border:1px solid rgba(255,255,255,20);border-radius:16px;}"));
+        QStringLiteral("QWidget#dialogPanel{background:%1;"
+                       "border:1px solid rgba(255,255,255,20);border-radius:16px;}")
+            .arg(Theme::surface().name()));
     outer->addWidget(panel);
 
     auto* layout = new QVBoxLayout(panel);
@@ -523,17 +543,18 @@ void FileDialog::buildUi()
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_list->setFrameShape(QFrame::NoFrame);
     m_list->setStyleSheet(
-        QStringLiteral("QListWidget{background:#12141B;border:1px solid rgba(255,255,255,12);"
+        QStringLiteral("QListWidget{background:%1;border:1px solid rgba(255,255,255,12);"
                        "border-radius:12px;outline:none;padding:4px;}"
                        "QScrollBar:vertical{width:8px;background:transparent;margin:2px;}"
                        "QScrollBar::handle:vertical{background:rgba(255,255,255,45);"
                        "border-radius:4px;min-height:32px;}"
                        "QScrollBar::handle:vertical:hover{background:rgba(255,255,255,70);}"
-                       "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"));
+                       "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}")
+            .arg(Theme::field().name()));
     m_list->viewport()->setAutoFillBackground(true);
     QPalette listPalette = m_list->palette();
-    listPalette.setColor(QPalette::Base, QColor(0x12, 0x14, 0x1B));
-    listPalette.setColor(QPalette::Window, QColor(0x12, 0x14, 0x1B));
+    listPalette.setColor(QPalette::Base, Theme::field());
+    listPalette.setColor(QPalette::Window, Theme::field());
     m_list->setPalette(listPalette);
 
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
@@ -554,11 +575,12 @@ void FileDialog::buildUi()
     });
     rightLayout->addWidget(m_list, 1);
 
-    m_emptyLabel = new QLabel(QStringLiteral("此文件夹没有可用的视频文件"), right);
+    m_emptyLabel = new QLabel(QStringLiteral("此文件夹没有可用的媒体文件"), right);
     m_emptyLabel->setAlignment(Qt::AlignCenter);
     m_emptyLabel->setStyleSheet(
-        QStringLiteral("color:rgba(255,255,255,90);font-size:13px;background:#12141B;"
-                       "border:1px solid rgba(255,255,255,12);border-radius:12px;"));
+        QStringLiteral("color:rgba(255,255,255,90);font-size:13px;background:%1;"
+                       "border:1px solid rgba(255,255,255,12);border-radius:12px;")
+            .arg(Theme::field().name()));
     m_emptyLabel->hide();
     rightLayout->addWidget(m_emptyLabel, 1);
 
@@ -691,10 +713,12 @@ void FileDialog::populate()
         if (!isDir) {
             if (m_mode == Mode::PickDirectory)
                 continue;
-            const int filter = m_filterCombo ? m_filterCombo->currentIndex() : 1;
+            const int filter = m_filterCombo ? m_filterCombo->currentIndex() : 0;
             if (filter == 0 && !isVideoFile(info))
                 continue;
-            if (filter == 1 && !isTorrentFile(info))
+            if (filter == 1 && !isArchiveFile(info))
+                continue;
+            if (filter == 2 && !isTorrentFile(info))
                 continue;
         }
         auto* item = new QListWidgetItem(info.fileName(), m_list);
@@ -713,8 +737,9 @@ void FileDialog::updateEmptyState()
         return;
     const bool empty = m_list->count() == 0;
     const int filter = m_filterCombo ? m_filterCombo->currentIndex() : 0;
-    m_emptyLabel->setText(filter == 1 ? QStringLiteral("此文件夹没有可用的种子文件")
-                                      : QStringLiteral("此文件夹没有可用的视频文件"));
+    m_emptyLabel->setText(filter == 1 ? QStringLiteral("此文件夹没有可用的压缩包")
+                            : filter == 2 ? QStringLiteral("此文件夹没有可用的种子文件")
+                                          : QStringLiteral("此文件夹没有可用的媒体文件"));
     m_emptyLabel->setVisible(empty);
     m_list->setVisible(!empty);
 }

@@ -5,6 +5,7 @@
 #include "ui/Theme.h"
 
 #include <QApplication>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCursor>
@@ -342,23 +343,25 @@ public:
         setWindowTitle(QStringLiteral("选择字幕颜色"));
         setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
         setAutoFillBackground(true);
+        const QColor popupColor = Theme::background().darker(112);
         QPalette popupPalette = palette();
-        popupPalette.setColor(QPalette::Window, Qt::black);
+        popupPalette.setColor(QPalette::Window, popupColor);
         setPalette(popupPalette);
         setStyleSheet(QStringLiteral(
-            "QDialog#colorPickerPopup { background: #000000; border: 1px solid rgba(255,255,255,38);"
+            "QDialog#colorPickerPopup { background: %3; border: 1px solid rgba(255,255,255,38);"
             " border-radius: 14px; }"
             "QLabel#colorPickerTitle { color: #F2F4FA; font-size: 14px; font-weight: 700; }"
             "QLabel#colorPickerLabel { color: rgba(230,235,246,220); font-size: 12px; }"
             "QLineEdit#hexInput { background: rgba(255,255,255,10); color: #FFFFFF;"
             " border: 1px solid rgba(255,255,255,28); border-radius: 7px; padding: 5px 8px;"
-            " selection-background-color: #7C5CFF; }"
+            " selection-background-color: %1; }"
             "QPushButton#colorPickerAction { background: rgba(255,255,255,14); color: #EDEFF5;"
             " border: 1px solid rgba(255,255,255,24); border-radius: 8px; padding: 6px 16px; }"
             "QPushButton#colorPickerAction:hover { background: rgba(255,255,255,26); }"
-            "QPushButton#colorPickerPrimary { background: #7C5CFF; color: white;"
-            " border: 1px solid #7C5CFF; border-radius: 8px; padding: 6px 16px; }"
-            "QPushButton#colorPickerPrimary:hover { background: #8D72FF; }"));
+            "QPushButton#colorPickerPrimary { background: %1; color: white;"
+            " border: 1px solid %1; border-radius: 8px; padding: 6px 16px; }"
+            "QPushButton#colorPickerPrimary:hover { background: %2; }")
+                .arg(Theme::accentHex(), Theme::hoverHex(), popupColor.name()));
 
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(18, 16, 18, 18);
@@ -510,12 +513,23 @@ SettingsPanel::SettingsPanel(QWidget* parent)
     setWindowFlags(Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, false);
     setAutoFillBackground(true);
-    QPalette panelPalette = palette();
-    panelPalette.setColor(QPalette::Window, Qt::black);
-    setPalette(panelPalette);
     setObjectName(QStringLiteral("settingsPanel"));
+    applyTheme();
+
+    m_content = new QVBoxLayout(this);
+    m_content->setContentsMargins(18, 16, 18, 18);
+    m_content->setSpacing(10);
+    setFixedWidth(300);
+}
+
+void SettingsPanel::applyTheme()
+{
+    const QColor panelColor = Theme::background().darker(112);
+    QPalette panelPalette = palette();
+    panelPalette.setColor(QPalette::Window, panelColor);
+    setPalette(panelPalette);
     setStyleSheet(QStringLiteral(
-        "QFrame#settingsPanel { background-color: #000000;"
+        "QFrame#settingsPanel { background-color: %1;"
         " border: 1px solid rgba(255,255,255,32); border-radius: 16px; }"
         "QLabel#panelTitle { color: #F2F4FA; font-size: 14px; font-weight: 700; }"
         "QLabel#panelHint { color: rgba(255,255,255,95); font-size: 11px; }"
@@ -524,12 +538,14 @@ SettingsPanel::SettingsPanel(QWidget* parent)
         "QPushButton#miniAction { background: rgba(255,255,255,12);"
         " border: 1px solid rgba(255,255,255,20); border-radius: 8px;"
         " color: #DCE1EC; padding: 6px 12px; font-size: 12px; }"
-        "QPushButton#miniAction:hover { background: rgba(255,255,255,24); }"));
+        "QPushButton#miniAction:hover { background: rgba(255,255,255,24); }")
+        .arg(panelColor.name()));
+}
 
-    m_content = new QVBoxLayout(this);
-    m_content->setContentsMargins(18, 16, 18, 18);
-    m_content->setSpacing(10);
-    setFixedWidth(300);
+void SettingsPanel::refreshTheme()
+{
+    applyTheme();
+    update();
 }
 
 void SettingsPanel::clearContent(){
@@ -730,8 +746,8 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
         button->setStyleSheet(
             QStringLiteral("QPushButton { background: %1; border-radius: 11px;"
                            " border: 2px solid rgba(255,255,255,35); }"
-                           "QPushButton:checked { border: 2px solid #7C5CFF; }")
-                .arg(preset.name()));
+                           "QPushButton:checked { border: 2px solid %2; }")
+                .arg(preset.name(), Theme::accentHex()));
         connect(button, &QPushButton::clicked, this, [this, preset, emitAppearance] {
             m_color = preset;
             m_colorOverride = true;
@@ -788,7 +804,8 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
     positionPanel(anchor);
 }
 
-void SettingsPanel::showGeneral(const QPoint& anchor, bool hardware, bool showIntro)
+void SettingsPanel::showGeneral(const QPoint& anchor, bool hardware, bool showIntro,
+                                const QString& themeId)
 {
     clearContent();
     m_content->addWidget(makeSectionTitle(QStringLiteral("播放设置")));
@@ -810,6 +827,48 @@ void SettingsPanel::showGeneral(const QPoint& anchor, bool hardware, bool showIn
     hint->setObjectName(QStringLiteral("panelHint"));
     hint->setWordWrap(true);
     m_content->addWidget(hint);
+
+    // 颜色主题：只换强调色体系，深色底保持不变。
+    m_content->addSpacing(4);
+    auto* themeLabel = new QLabel(QStringLiteral("颜色主题"), this);
+    themeLabel->setObjectName(QStringLiteral("sliderLabel"));
+    m_content->addWidget(themeLabel);
+
+    auto* themeRow = new QWidget(this);
+    auto* themeLayout = new QHBoxLayout(themeRow);
+    themeLayout->setContentsMargins(0, 2, 0, 0);
+    themeLayout->setSpacing(9);
+    auto* themeGroup = new QButtonGroup(themeRow);
+    themeGroup->setExclusive(true);
+    for (Theme::Palette palette : Theme::palettes()) {
+        auto* swatch = new QPushButton(themeRow);
+        swatch->setFixedSize(24, 24);
+        swatch->setCursor(Qt::PointingHandCursor);
+        swatch->setCheckable(true);
+        swatch->setToolTip(Theme::paletteName(palette));
+        swatch->setStyleSheet(
+            QStringLiteral("QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+                           " stop:0 %1, stop:1 %2); border-radius: 12px;"
+                           " border: 2px solid rgba(255,255,255,28); }"
+                           "QPushButton:hover { border-color: rgba(255,255,255,90); }"
+                           "QPushButton:checked { border: 2px solid #FFFFFF; }")
+                .arg(Theme::paletteAccent(palette).name(),
+                     Theme::paletteSecondary(palette).name()));
+        const QString id = Theme::paletteId(palette);
+        swatch->setChecked(id == themeId);
+        connect(swatch, &QPushButton::clicked, this, [this, id] {
+            emit themeSelected(id);
+        });
+        themeGroup->addButton(swatch);
+        themeLayout->addWidget(swatch);
+    }
+    themeLayout->addStretch(1);
+    m_content->addWidget(themeRow);
+
+    auto* themeHint = new QLabel(QStringLiteral("主题色会应用到按钮、滑杆与选中态。"), this);
+    themeHint->setObjectName(QStringLiteral("panelHint"));
+    themeHint->setWordWrap(true);
+    m_content->addWidget(themeHint);
 
     if (FileAssociations::isSupported()) {
         auto* assocBox = new QCheckBox(QStringLiteral("关联常见视频格式"), this);

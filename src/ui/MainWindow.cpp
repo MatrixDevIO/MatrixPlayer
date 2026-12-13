@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 
 #include "core/FFmpegUtils.h"
+#include "core/ArchiveEngine.h"
 #include "core/Demuxer.h"
 #include "core/SubtitleOverlay.h"
 #include "core/SubtitleService.h"
@@ -97,18 +98,20 @@ constexpr int PlaylistMinWidth = 240;
 constexpr int PlaylistWidthSafetyMargin = 320; // 视频区域至少保留的宽度
 constexpr int ControlBarHeight = 92;
 
-QString torrentFileToken(const QString& source, int index)
+// 种子 / 压缩包的文件子项都用「来源 + 标记 + 序号」表示，避免与真实路径冲突。
+QString groupFileToken(const QString& source, const QString& marker, int index)
 {
-    return source + QStringLiteral("\nbtfile:") + QString::number(index);
+    return source + marker + QString::number(index);
 }
 
-bool parseTorrentFileToken(const QString& token, QString* source, int* index)
+bool parseGroupFileToken(const QString& token, const QString& marker, QString* source,
+                         int* index)
 {
-    const int split = token.lastIndexOf(QStringLiteral("\nbtfile:"));
+    const int split = token.lastIndexOf(marker);
     if (split < 0)
         return false;
     bool ok = false;
-    const int value = token.mid(split + 8).toInt(&ok);
+    const int value = token.mid(split + marker.size()).toInt(&ok);
     if (!ok || value < 0)
         return false;
     if (source)
@@ -116,6 +119,26 @@ bool parseTorrentFileToken(const QString& token, QString* source, int* index)
     if (index)
         *index = value;
     return true;
+}
+
+QString torrentFileToken(const QString& source, int index)
+{
+    return groupFileToken(source, QStringLiteral("\nbtfile:"), index);
+}
+
+bool parseTorrentFileToken(const QString& token, QString* source, int* index)
+{
+    return parseGroupFileToken(token, QStringLiteral("\nbtfile:"), source, index);
+}
+
+QString archiveFileToken(const QString& source, int index)
+{
+    return groupFileToken(source, QStringLiteral("\narfile:"), index);
+}
+
+bool parseArchiveFileToken(const QString& token, QString* source, int* index)
+{
+    return parseGroupFileToken(token, QStringLiteral("\narfile:"), source, index);
 }
 
 QString torrentFileSize(qint64 bytes)
@@ -169,7 +192,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(124, 92, 255, m_active ? 225 : 130));
+        painter.setBrush(Theme::withAlpha(Theme::accent(), m_active ? 225 : 130));
         const qreal lineWidth = m_active ? 3.0 : 2.0;
         painter.drawRoundedRect(QRectF((width() - lineWidth) / 2.0, 0, lineWidth, height()),
                                 lineWidth / 2.0, lineWidth / 2.0);
@@ -669,8 +692,91 @@ MainWindow::MainWindow(QWidget* parent)
                 m_toast->raise();
             });
 
+    // 压缩包：先用 7-Zip 列出包内音视频，选中条目后解压到缓存再交给播放器。
+    m_archive = new ArchiveEngine(this);
+    connect(m_archive, &ArchiveEngine::statusMessage, this, [this](const QString& message) {
+        m_toast->showMessage(message, 15000);
+        m_toast->raise();
+    });
+    connect(m_archive, &ArchiveEngine::failed, this, [this](const QString& message) {
+        m_toast->showMessage(message, 9000);
+        m_toast->raise();
+        if (!m_engine.hasMedia()) {
+            m_emptyState->show();
+            m_emptyState->raise();
+        }
+    });
+    connect(m_archive, &ArchiveEngine::metadataReady, this,
+            [this](const QString& title, const QList<ArchiveEngine::File>& files) {
+                if (m_archiveSource.isEmpty() || files.isEmpty())
+                    return;
+                m_urlTitles.insert(m_archiveSource,
+                                   title.trimmed().isEmpty()
+                                       ? ArchiveEngine::displayName(m_archiveSource)
+                                       : title.trimmed());
+                QList<UrlResolver::Episode> items;
+                items.reserve(files.size());
+                for (int i = 0; i < files.size(); ++i) {
+                    UrlResolver::Episode item;
+                    item.title = files.at(i).path;
+                    item.url = archiveFileToken(m_archiveSource, i);
+                    item.number = i + 1;
+                    item.subtitle = torrentFileSize(files.at(i).length);
+                    item.sizeBytes = files.at(i).length;
+                    items.append(item);
+                }
+                // 先刷新整表再挂文件组，避免随后的 setFiles 把组清掉。
+                updatePlaylistUi();
+                m_playlistPanel->setFileGroup(m_archiveSource, items);
+
+                const int wanted = m_pendingArchiveFileIndex;
+                m_pendingArchiveFileIndex = -1;
+                if (wanted >= 0 && wanted < files.size()) {
+                    QTimer::singleShot(0, this, [this, wanted] {
+                        if (m_archive && m_archive->isActive())
+                            m_archive->play(wanted);
+                    });
+                } else {
+                    m_toast->showMessage(
+                        QStringLiteral("压缩包内找到 %1 个音视频文件，点击列表中的文件即可播放")
+                            .arg(files.size()),
+                        6000);
+                    m_toast->raise();
+                }
+            });
+    connect(m_archive, &ArchiveEngine::progress, this, [this](int percent) {
+        if (m_engine.hasMedia())
+            return;
+        m_toast->showMessage(percent >= 0 ? QStringLiteral("正在解压…%1%").arg(percent)
+                                          : QStringLiteral("正在解压…"),
+                             15000);
+        m_toast->raise();
+    });
+    connect(m_archive, &ArchiveEngine::ready, this,
+            [this](const QString& localPath, const QString& title) {
+                const int selected = m_archive ? m_archive->selectedFileIndex() : -1;
+                const QString token =
+                    selected >= 0 && !m_archiveSource.isEmpty()
+                        ? archiveFileToken(m_archiveSource, selected)
+                        : QString();
+                if (m_archive)
+                    m_archive->stop();
+                // 解压结果是普通本地文件，直接按直链播放，不参与列表自动下一首。
+                playDirect(localPath, title);
+                if (!token.isEmpty()) {
+                    m_directEpisodeUrl = token;
+                    m_directEpisodeTitle = title;
+                    m_playlistPanel->setPlayingEpisode(token);
+                    updatePlaylistUi();
+                }
+                m_toast->showMessage(QStringLiteral("正在播放：%1").arg(title), 4000);
+                m_toast->raise();
+            });
+
     m_uiTimer = new QTimer(this);
-    m_uiTimer->setInterval(40);
+    // 字幕命中按秒生效，40ms 只会让整个视频区大小的字幕层反复全量重绘；
+    // 降到 12.5Hz 足够，且与窗口缩放动画叠加时明显少一次主线程争用。
+    m_uiTimer->setInterval(80);
     connect(m_uiTimer, &QTimer::timeout, this, &MainWindow::updateOverlayTime);
     m_uiTimer->start();
 
@@ -688,6 +794,15 @@ MainWindow::MainWindow(QWidget* parent)
     createShortcuts();
     showControls();
     updatePlaylistUi();
+
+    // 隐藏诊断参数：自动跑一轮最大化 / 还原动画后退出，用于测量缩放动画帧率。
+    // 不模拟鼠标键盘、不抢占前台焦点，正常启动完全不受影响。
+    if (qApp->arguments().contains(QStringLiteral("--bench-animation"))) {
+        // 等启动初始化（Qt/GL/播放列表扫描）完全稳定后再测，避免首帧被冷启动拖慢。
+        QTimer::singleShot(2500, this, [this] { toggleMaximized(); });
+        QTimer::singleShot(4000, this, [this] { toggleMaximized(); });
+        QTimer::singleShot(6000, this, [this] { close(); });
+    }
 }
 
 MainWindow::~MainWindow()
@@ -747,7 +862,6 @@ void MainWindow::buildUi()
 {
     auto* root = new QWidget(this);
     root->setObjectName(QStringLiteral("windowRoot"));
-    root->setStyleSheet(QStringLiteral("#windowRoot { background: #0B0D12; }"));
 
     m_rootLayout = new QVBoxLayout(root);
     m_rootLayout->setContentsMargins(0, 0, 0, 0);
@@ -758,7 +872,6 @@ void MainWindow::buildUi()
 
     m_body = new QWidget(root);
     m_body->setObjectName(QStringLiteral("body"));
-    m_body->setStyleSheet(QStringLiteral("#body { background: #08090D; }"));
     m_body->installEventFilter(this);
     m_rootLayout->addWidget(m_body, 1);
 
@@ -928,6 +1041,10 @@ void MainWindow::buildUi()
                     playTorrentFile(url, title);
                     return;
                 }
+                if (parseArchiveFileToken(url, &source, &fileIndex)) {
+                    playArchiveFile(url, title);
+                    return;
+                }
                 playSiteEpisode(UrlResolver::Episode{title, url, 0});
             });
     connect(m_playlistPanel, &PlaylistPanel::episodesRequested, this,
@@ -935,7 +1052,7 @@ void MainWindow::buildUi()
                 if (pageUrl.isEmpty())
                     return;
                 // 双击一个条目：展开它在整部剧里的全部剧集。
-                if (m_playlistPanel->hasEpisodeGroup(pageUrl)) {
+                if (m_playlistPanel->hasAnyGroup(pageUrl)) {
                     m_playlistPanel->toggleEpisodeGroup(pageUrl);
                     return;
                 }
@@ -958,6 +1075,9 @@ void MainWindow::buildUi()
         QSettings().setValue(QStringLiteral("ui/showIntro"), enabled);
         showToast(enabled ? QStringLiteral("已开启启动开场动画")
                           : QStringLiteral("已关闭启动开场动画"));
+    });
+    connect(m_settingsPanel, &SettingsPanel::themeSelected, this, [this](const QString& id) {
+        setUiTheme(id, true);
     });
     connect(m_settingsPanel, &SettingsPanel::hardwareChanged, this, [this](bool enabled) {
         m_engine.setHardwareDecoding(enabled);
@@ -1134,6 +1254,9 @@ void MainWindow::restoreSettings()
     m_engine.setHardwareDecoding(
         settings.value(QStringLiteral("video/hardware"), true).toBool());
     m_showIntro = settings.value(QStringLiteral("ui/showIntro"), false).toBool();
+    setUiTheme(settings.value(QStringLiteral("ui/accentTheme"), QStringLiteral("violet"))
+                   .toString(),
+               false);
     m_engine.setPictureParams(settings.value(QStringLiteral("video/brightness"), 0).toInt(),
                               settings.value(QStringLiteral("video/contrast"), 0).toInt(),
                               settings.value(QStringLiteral("video/saturation"), 0).toInt());
@@ -1293,6 +1416,9 @@ void MainWindow::playTorrent(const QString& source, int fileIndex)
                          .arg(fileIndex));
     m_torrentSource = trimmed;
     m_pendingTorrentFileIndex = fileIndex;
+    // 换到种子播放时，之前还没解压完的压缩包任务不再需要。
+    if (m_archive)
+        m_archive->stop();
 
     // 种子/磁力也作为播放列表条目：先占位，拿到 info 段后再补标题和文件子列表。
     const int index = m_playlistModel.addFile(trimmed);
@@ -1353,6 +1479,76 @@ void MainWindow::playTorrentFile(const QString& token, const QString& title)
     m_torrent->selectFile(fileIndex);
 }
 
+void MainWindow::playArchive(const QString& archivePath, int fileIndex)
+{
+    if (!m_archive || archivePath.trimmed().isEmpty())
+        return;
+    m_replayMedia.clear();
+    m_archiveSource = QFileInfo(archivePath.trimmed()).absoluteFilePath();
+    m_pendingArchiveFileIndex = fileIndex;
+
+    // 压缩包本身作为播放列表条目，包内音视频挂成文件组。
+    const int index = m_playlistModel.addFile(m_archiveSource);
+    if (index >= 0) {
+        m_archiveSource = m_playlistModel.fileAt(index);
+        const QString fallbackTitle = ArchiveEngine::displayName(m_archiveSource);
+        if (m_urlTitles.value(m_archiveSource).trimmed().isEmpty() && !fallbackTitle.isEmpty())
+            m_urlTitles.insert(m_archiveSource, fallbackTitle);
+        m_playlistModel.setCurrentIndex(index);
+        updatePlaylistUi();
+    }
+
+    if (m_engine.hasMedia()) {
+        saveProgress();
+        m_engine.stop();
+    }
+    if (m_torrent)
+        m_torrent->stop();
+    m_directPlayback = false;
+    m_directEpisodeUrl.clear();
+    m_directEpisodeTitle.clear();
+    m_pendingPlayIndex = -1;
+    m_playlistPanel->setPlayingEpisode(QString());
+    updatePlaylistUi();
+    showControls();
+
+    const QString title = ArchiveEngine::displayName(m_archiveSource);
+    m_titleBar->setTitle(title);
+    setWindowTitle(QStringLiteral("%1 — MatrixPlayer").arg(title));
+    m_archive->open(m_archiveSource);
+}
+
+void MainWindow::playArchiveFile(const QString& token, const QString& title)
+{
+    QString source;
+    int fileIndex = -1;
+    if (!parseArchiveFileToken(token, &source, &fileIndex))
+        return;
+    if (!m_archive || source.isEmpty())
+        return;
+
+    m_replayMedia.clear();
+    // 换了一个压缩包（或上一次会话已结束）：重新读取目录后再播放指定条目。
+    if (!m_archive->isActive() || source != m_archiveSource) {
+        playArchive(source, fileIndex);
+        return;
+    }
+
+    m_archiveSource = source;
+    m_directEpisodeUrl = token;
+    m_directEpisodeTitle = title;
+    m_directPlayback = true;
+    m_playlistPanel->setPlayingEpisode(token);
+
+    if (m_engine.hasMedia()) {
+        saveProgress();
+        m_engine.stop();
+    }
+    if (m_torrent)
+        m_torrent->stop();
+    m_archive->play(fileIndex);
+}
+
 void MainWindow::openPath(const QString& path)
 {
     openPath(path, true);
@@ -1373,6 +1569,12 @@ void MainWindow::openPath(const QString& path, bool directHls)
     // 种子文件：交给 BT 引擎边下边播。
     if (TorrentEngine::looksLikeTorrent(path)) {
         playTorrent(path);
+        return;
+    }
+
+    // 压缩包：展开包内音视频列表，选中后解压播放。
+    if (ArchiveEngine::looksLikeArchive(path)) {
+        playArchive(path);
         return;
     }
 
@@ -1952,17 +2154,20 @@ void MainWindow::openUrlDialog(bool addOnly)
     dialog.setAttribute(Qt::WA_OpaquePaintEvent, true);
     dialog.setFixedSize(520, 276);
     dialog.setStyleSheet(QStringLiteral(
-        "QDialog { background: #161922; border: 1px solid #2C3242; }"
+        "QDialog { background: %3; border: 1px solid #2C3242; }"
         "QLabel { color: #C9D0E0; }"
-        "QLineEdit { background: #0F1118; border: 1px solid #2C3242; border-radius: 8px;"
+        "QLineEdit { background: %4; border: 1px solid #2C3242; border-radius: 8px;"
         " padding: 10px 12px; color: #F2F4FA; font-size: 13px;"
-        " selection-background-color: #6C5CE7; }"
-        "QLineEdit:focus { border-color: #6C5CE7; }"
-        "QPushButton { background: #6C5CE7; border: none; border-radius: 8px;"
+        " selection-background-color: %1; }"
+        "QLineEdit:focus { border-color: %1; }"
+        "QPushButton { background: %1; border: none; border-radius: 8px;"
         " color: white; padding: 8px 22px; font-weight: 600; }"
-        "QPushButton:hover { background: #7D6FF0; }"
-        "QPushButton#secondary { background: #242936; color: #C9D0E0; }"
-        "QPushButton#secondary:hover { background: #2E3446; }"));
+        "QPushButton:hover { background: %2; }"
+        "QPushButton#secondary { background: %5; color: #C9D0E0; }"
+        "QPushButton#secondary:hover { background: %6; }")
+        .arg(Theme::accentHex(), Theme::hoverHex(), Theme::surface().name(),
+             Theme::field().name(), Theme::elevated().name(),
+             Theme::elevated().lighter(112).name()));
 
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(26, 22, 26, 20);
@@ -2045,17 +2250,20 @@ void MainWindow::openMagnetDialog()
     dialog.setAttribute(Qt::WA_OpaquePaintEvent, true);
     dialog.setFixedSize(560, 236);
     dialog.setStyleSheet(QStringLiteral(
-        "QDialog { background: #161922; border: 1px solid #2C3242; }"
+        "QDialog { background: %3; border: 1px solid #2C3242; }"
         "QLabel { color: #C9D0E0; }"
-        "QLineEdit { background: #0F1118; border: 1px solid #2C3242; border-radius: 8px;"
+        "QLineEdit { background: %4; border: 1px solid #2C3242; border-radius: 8px;"
         " padding: 10px 12px; color: #F2F4FA; font-size: 13px;"
-        " selection-background-color: #6C5CE7; }"
-        "QLineEdit:focus { border-color: #6C5CE7; }"
-        "QPushButton { background: #6C5CE7; border: none; border-radius: 8px;"
+        " selection-background-color: %1; }"
+        "QLineEdit:focus { border-color: %1; }"
+        "QPushButton { background: %1; border: none; border-radius: 8px;"
         " color: white; padding: 8px 22px; font-weight: 600; }"
-        "QPushButton:hover { background: #7D6FF0; }"
-        "QPushButton#secondary { background: #242936; color: #C9D0E0; }"
-        "QPushButton#secondary:hover { background: #2E3446; }"));
+        "QPushButton:hover { background: %2; }"
+        "QPushButton#secondary { background: %5; color: #C9D0E0; }"
+        "QPushButton#secondary:hover { background: %6; }")
+        .arg(Theme::accentHex(), Theme::hoverHex(), Theme::surface().name(),
+             Theme::field().name(), Theme::elevated().name(),
+             Theme::elevated().lighter(112).name()));
 
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(26, 22, 26, 20);
@@ -2131,13 +2339,15 @@ void MainWindow::showUrlPreview(const QString& title, const QString& notice, con
     dialog.setAttribute(Qt::WA_OpaquePaintEvent, true);
     dialog.setFixedSize(548, 500);
     dialog.setStyleSheet(QStringLiteral(
-        "QDialog { background: #161922; border: 1px solid #2C3242; }"
+        "QDialog { background: %3; border: 1px solid #2C3242; }"
         "QLabel { color: #C9D0E0; }"
-        "QPushButton { background: #6C5CE7; border: none; border-radius: 8px;"
+        "QPushButton { background: %1; border: none; border-radius: 8px;"
         " color: white; padding: 8px 22px; font-weight: 600; }"
-        "QPushButton:hover { background: #7D6FF0; }"
-        "QPushButton#secondary { background: #242936; color: #C9D0E0; }"
-        "QPushButton#secondary:hover { background: #2E3446; }"));
+        "QPushButton:hover { background: %2; }"
+        "QPushButton#secondary { background: %4; color: #C9D0E0; }"
+        "QPushButton#secondary:hover { background: %5; }")
+        .arg(Theme::accentHex(), Theme::hoverHex(), Theme::surface().name(),
+             Theme::elevated().name(), Theme::elevated().lighter(112).name()));
 
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(24, 20, 24, 20);
@@ -2151,8 +2361,9 @@ void MainWindow::showUrlPreview(const QString& title, const QString& notice, con
     coverLabel->setFixedSize(500, 258);
     coverLabel->setAlignment(Qt::AlignCenter);
     coverLabel->setStyleSheet(QStringLiteral(
-        "background: #0B0D12; border: 1px solid #242936; border-radius: 10px;"
-        " color: #5A6274; font-size: 12px;"));
+        "background: %1; border: 1px solid %2; border-radius: 10px;"
+        " color: #5A6274; font-size: 12px;")
+        .arg(Theme::field().name(), Theme::elevated().name()));
     if (cover.isNull()) {
         coverLabel->setText(QStringLiteral("暂无封面"));
     } else {
@@ -2260,11 +2471,12 @@ void MainWindow::showShortcutHelp()
     dialog.setAttribute(Qt::WA_OpaquePaintEvent, true);
     dialog.setFixedSize(560, 552);
     dialog.setStyleSheet(QStringLiteral(
-        "QDialog { background: #161922; border: 1px solid #2C3242; }"
+        "QDialog { background: %3; border: 1px solid #2C3242; }"
         "QLabel { color: #C9D0E0; }"
-        "QPushButton { background: #6C5CE7; border: none; border-radius: 8px;"
+        "QPushButton { background: %1; border: none; border-radius: 8px;"
         " color: white; padding: 8px 22px; font-weight: 600; }"
-        "QPushButton:hover { background: #7D6FF0; }"));
+        "QPushButton:hover { background: %2; }")
+        .arg(Theme::accentHex(), Theme::hoverHex(), Theme::surface().name()));
 
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(28, 22, 28, 22);
@@ -2286,7 +2498,7 @@ void MainWindow::showShortcutHelp()
     table->setTextFormat(Qt::RichText);
     table->setText(QStringLiteral(
         "<style>td { padding: 4px 10px; color: #C9D0E0; font-size: 13px; }"
-        "td.key { color: #8B7CFF; font-weight: 600; }</style>"
+        "td.key { color: %1; font-weight: 600; }</style>"
         "<table>"
         "<tr><td class='key'>空格</td><td>播放 / 暂停</td></tr>"
         "<tr><td class='key'>← / →</td><td>快退 / 快进 5 秒</td></tr>"
@@ -2309,7 +2521,8 @@ void MainWindow::showShortcutHelp()
         "<tr><td class='key'>Ctrl + Shift + W</td><td>动态壁纸模式</td></tr>"
         "<tr><td class='key'>Ctrl + Alt + W</td><td>全局退出 / 进入壁纸</td></tr>"
         "<tr><td class='key'>Delete</td><td>停止播放</td></tr>"
-        "</table>"));
+        "</table>")
+        .arg(Theme::accentHex()));
     layout->addWidget(table, 1);
 
     auto* closeButton = new QPushButton(QStringLiteral("关闭"), &dialog);
@@ -2356,9 +2569,16 @@ void MainWindow::playIndex(int index)
         playTorrent(path);
         return;
     }
-    // 换片了：还在跑的种子下载没必要继续占带宽。
+    // 列表里的压缩包条目：重新展开包内音视频列表。
+    if (ArchiveEngine::looksLikeArchive(path)) {
+        playArchive(path);
+        return;
+    }
+    // 换片了：还在跑的种子下载与压缩包解压没必要继续。
     if (m_torrent)
         m_torrent->stop();
+    if (m_archive)
+        m_archive->stop();
     logPlaylistDebug(QStringLiteral("playIndex index=%1 path=%2").arg(index).arg(path));
     m_directPlayback = false;
     // 从列表播放时，之前的「直接播放剧集」状态失效。
@@ -2491,6 +2711,9 @@ void MainWindow::playDirect(const QString& path, const QString& title)
     // 切到别的直链时先把还在跑的种子停掉（种子自己的流地址除外）。
     if (m_torrent && m_torrent->isActive() && path != m_torrentStreamUrl)
         m_torrent->stop();
+    // 压缩包解压任务不跟随直链播放：解压完成后的本地文件已经不存在这个任务了。
+    if (m_archive && m_archive->isActive())
+        m_archive->stop();
 
     if (m_engine.hasMedia())
         saveProgress();
@@ -2587,7 +2810,8 @@ void MainWindow::stopPlayback()
 
 void MainWindow::stopPlaybackInternal(bool keepReplayMedia)
 {
-    if (!m_engine.hasMedia() && !(m_torrent && m_torrent->isActive())) {
+    if (!m_engine.hasMedia() && !(m_torrent && m_torrent->isActive()) &&
+        !(m_archive && m_archive->isActive())) {
         if (!keepReplayMedia)
             m_replayMedia.clear();
         return;
@@ -2607,6 +2831,8 @@ void MainWindow::stopPlaybackInternal(bool keepReplayMedia)
     saveProgress();
     if (m_torrent)
         m_torrent->stop();
+    if (m_archive)
+        m_archive->stop();
     m_pendingResume = false;
     // 主动停止时也要结束后台下载，避免继续占用带宽。
     if (m_urlResolver)
@@ -2848,6 +3074,15 @@ bool MainWindow::replayCurrentMedia()
     if (!episodeUrl.isEmpty() &&
         parseTorrentFileToken(episodeUrl, &torrentSource, &torrentIndex)) {
         playTorrentFile(episodeUrl, episodeTitle);
+        return true;
+    }
+
+    // 压缩包内的文件：按条目索引重新解压 / 命中缓存后播放。
+    QString archiveSource;
+    int archiveIndex = -1;
+    if (!episodeUrl.isEmpty() &&
+        parseArchiveFileToken(episodeUrl, &archiveSource, &archiveIndex)) {
+        playArchiveFile(episodeUrl, episodeTitle);
         return true;
     }
 
@@ -3203,6 +3438,8 @@ void MainWindow::updatePlaylistUi()
             title = m_urlTitles.value(UrlResolver::sitePageUrl(file));
         if (title.isEmpty() && TorrentEngine::looksLikeTorrent(file))
             title = TorrentEngine::displayName(file);
+        if (title.isEmpty() && ArchiveEngine::looksLikeArchive(file))
+            title = ArchiveEngine::displayName(file);
         if (!title.isEmpty())
             titles.insert(file, title);
     }
@@ -3213,7 +3450,8 @@ void MainWindow::updatePlaylistUi()
 
 void MainWindow::updateOverlayTime()
 {
-    if (!m_engine.hasMedia())
+    // 几何动画期间跳过字幕层全量重绘，避免和每帧 setGeometry 抢主线程。
+    if (!m_engine.hasMedia() || m_windowTransition || m_windowAnimTimer)
         return;
     const double seconds =
         m_scrubbing ? m_scrubPosition / 1000.0 : m_engine.positionMs() / 1000.0;
@@ -3290,7 +3528,9 @@ void MainWindow::finishPlaylistResize()
 // m_body 上。这里改用全局光标位置重算，由 Enter/Leave 等必定投递的事件驱动。
 void MainWindow::updatePlaylistResizeCursor()
 {
-    if (!m_body)
+    // 几何动画的每一帧都会间接触发这里；QCursor::pos() / frameGeometry() 是
+    // 系统调用，动画期间光标状态也无从体现，结束后 positionOverlays 会刷新。
+    if (!m_body || m_windowTransition || m_windowAnimTimer)
         return;
 
     const bool usable = m_playlistVisible && !m_playlistCollapsed && !isFullscreenState();
@@ -3320,6 +3560,17 @@ void MainWindow::updatePlaylistResizeCursor()
         m_body->unsetCursor();
     if (auto* grip = static_cast<PlaylistResizeGrip*>(m_playlistGrip))
         grip->setHovered(hovered);
+}
+
+void MainWindow::schedulePlaylistResizeCursorUpdate()
+{
+    if (m_cursorRefreshPending)
+        return;
+    m_cursorRefreshPending = true;
+    QTimer::singleShot(0, this, [this] {
+        m_cursorRefreshPending = false;
+        updatePlaylistResizeCursor();
+    });
 }
 
 void MainWindow::endPlaylistResize(bool saveWidth)
@@ -3472,10 +3723,14 @@ void MainWindow::toggleMaximized()
         return;
     }
 
+    // 上一次过渡还没结束就再次切换：先按当前动画的最终状态收尾，避免动画叠加。
+    if (m_windowAnimTimer)
+        finishWindowAnimation();
+
     if (isZoomedState()) {
-        // 还原：先把目标几何取出来。showNormal 会触发 resize/move，
-        // 过渡期间不能让快照被最大化尺寸覆盖，否则「还原」看起来没反应。
+        // 还原：目标几何要在清掉最大化标志之前取。
         const QRect target = restoreTargetGeometry();
+        const QRect current = geometry();
         m_windowTransition = true;
 #ifdef Q_OS_WIN
         if (isNativeMaximized())
@@ -3483,24 +3738,132 @@ void MainWindow::toggleMaximized()
 #endif
         showNormal();
         applyWindowState(WindowState::Normal);
+        // showNormal 会先把窗口弹回旧几何：同一轮事件循环里立刻摆回最大化尺寸，
+        // 交给动画平滑收缩到目标位置，避免中间闪一帧小窗口。
+        setGeometry(current);
         m_windowTransition = false;
-        setGeometry(target);
+        startWindowGeometryAnimation(target, false);
     } else {
         rememberNormalGeometry();
-        const QRect normalBefore = m_lastNormalGeometry;
-        const bool hadNormal = m_hasNormalGeometry;
-        m_windowTransition = true;
-        showMaximized();
-        m_windowTransition = false;
-        // showMaximized 过程中的 resize 事件可能把最大化尺寸误记为普通几何，这里恢复快照。
-        if (hadNormal) {
-            m_lastNormalGeometry = normalBefore;
-            m_hasNormalGeometry = true;
-        }
-        applyWindowState(WindowState::Maximized);
+        QScreen* targetScreen = screen();
+        QRect target = targetScreen ? targetScreen->availableGeometry() : QRect();
+        if (target.width() < 320 || target.height() < 240)
+            target = QRect(geometry().topLeft(), QSize(1280, 780));
+        startWindowGeometryAnimation(target, true);
     }
+}
+
+void MainWindow::startWindowGeometryAnimation(const QRect& target, bool maximizeAtEnd)
+{
+    if (m_windowAnimTimer) {
+        m_windowAnimTimer->stop();
+        m_windowAnimTimer->deleteLater();
+        m_windowAnimTimer = nullptr;
+    }
+
+    m_windowAnimStart = geometry();
+    m_windowAnimTarget = target;
+    m_windowAnimMaximize = maximizeAtEnd;
+    // 标题栏按钮先切到最终形态，点击立刻有反馈。
     if (m_titleBar)
-        m_titleBar->setMaximized(isZoomedState());
+        m_titleBar->setMaximized(maximizeAtEnd);
+
+    // QVariantAnimation 由 Qt 动画框架的统一定时器（约 16ms）驱动，高刷屏上
+    // 也只跑到 60fps。这里换成 PreciseTimer 直接按屏幕刷新率出帧，并把时长
+    // 量化成整数帧，避免最后一帧落在刷新间隔之间造成视觉停顿。
+    m_windowAnimRefreshHz = screen() ? screen()->refreshRate() : 60.0;
+    if (m_windowAnimRefreshHz < 60.0 || m_windowAnimRefreshHz > 240.0)
+        m_windowAnimRefreshHz = 60.0;
+    const int frames = qMax(2, qRound(m_windowAnimRefreshHz * 0.18));
+    m_windowAnimDurationMs = qMax(32, qRound(frames * 1000.0 / m_windowAnimRefreshHz));
+    m_windowAnimFrames = 0;
+    m_windowAnimGeometryMs = 0;
+    m_windowAnimMaxGeometryMs = 0;
+    m_windowAnimLastTickMs = 0;
+    m_windowAnimMaxGapMs = 0;
+    m_windowAnimClock.start();
+
+    auto* timer = new QTimer(this);
+    m_windowAnimTimer = timer;
+    timer->setTimerType(Qt::PreciseTimer);
+    timer->setInterval(qMax(4, qRound(1000.0 / m_windowAnimRefreshHz)));
+    connect(timer, &QTimer::timeout, this, &MainWindow::advanceWindowAnimation);
+    // 过渡期间的 resize / move 是中间尺寸，不能记成「普通几何」。
+    // 每帧 setGeometry 会让 Qt 把整窗口（含 QOpenGLWidget 与所有覆盖层）
+    // 重绘一遍，实测单帧 ~50ms，这才是掉帧主因。动画期间冻结整窗口更新，
+    // 由 DWM 拉伸旧内容跟随时，结束时统一恢复并刷新一次。
+    setUpdatesEnabled(false);
+    m_windowTransition = true;
+    timer->start();
+}
+
+void MainWindow::advanceWindowAnimation()
+{
+    if (!m_windowAnimTimer)
+        return;
+
+    const qint64 elapsed = m_windowAnimClock.elapsed();
+    if (m_windowAnimLastTickMs > 0)
+        m_windowAnimMaxGapMs = qMax(m_windowAnimMaxGapMs, elapsed - m_windowAnimLastTickMs);
+    m_windowAnimLastTickMs = elapsed;
+    const double progress = qMin(1.0, double(elapsed) / m_windowAnimDurationMs);
+    static const QEasingCurve curve(QEasingCurve::OutCubic);
+    const double k = curve.valueForProgress(progress);
+    const QRect& s = m_windowAnimStart;
+    const QRect& t = m_windowAnimTarget;
+    const QRect frame(
+        qRound(s.left() + (t.left() - s.left()) * k),
+        qRound(s.top() + (t.top() - s.top()) * k),
+        qRound(s.width() + (t.width() - s.width()) * k),
+        qRound(s.height() + (t.height() - s.height()) * k));
+    // 同一帧内若没有实际变化就不触发 resize / 重绘。
+    const qint64 t0 = m_windowAnimClock.elapsed();
+    if (frame != geometry())
+        setGeometry(frame);
+    const qint64 cost = m_windowAnimClock.elapsed() - t0;
+    m_windowAnimGeometryMs += cost;
+    m_windowAnimMaxGeometryMs = qMax(m_windowAnimMaxGeometryMs, cost);
+    ++m_windowAnimFrames;
+    if (progress >= 1.0)
+        finishWindowAnimation();
+}
+
+void MainWindow::finishWindowAnimation()
+{
+    if (m_windowAnimTimer) {
+        m_windowAnimTimer->stop();
+        m_windowAnimTimer->deleteLater();
+        m_windowAnimTimer = nullptr;
+        // 只在收尾时记一行诊断，动画过程中不产生任何文件 IO。
+        const qint64 ms = qMax<qint64>(1, m_windowAnimClock.elapsed());
+        logDragEvent(QStringLiteral("anim %1 frames / %2 ms = %3 fps, refresh %4 Hz, "
+                                    "setGeometry avg %5 max %6 ms, maxGap %7 ms")
+                         .arg(m_windowAnimFrames).arg(ms)
+                         .arg(m_windowAnimFrames * 1000.0 / ms, 0, 'f', 1)
+                         .arg(m_windowAnimRefreshHz, 0, 'f', 1)
+                         .arg(double(m_windowAnimGeometryMs) / qMax(1, m_windowAnimFrames),
+                              0, 'f', 1)
+                         .arg(m_windowAnimMaxGeometryMs)
+                         .arg(m_windowAnimMaxGapMs));
+    }
+
+    const bool maximize = m_windowAnimMaximize;
+    m_windowAnimMaximize = false;
+    // 动画最后一步已经停在目标矩形，这里只补齐系统状态。
+    m_windowTransition = true;
+    if (maximize)
+        showMaximized();
+    else
+        setGeometry(m_windowAnimTarget);
+    m_windowTransition = false;
+
+    applyWindowState(maximize ? WindowState::Maximized : WindowState::Normal);
+    if (!maximize)
+        rememberNormalGeometry();
+    if (m_titleBar)
+        m_titleBar->setMaximized(maximize);
+    setUpdatesEnabled(true);
+    update();
 }
 
 void MainWindow::rememberNormalGeometry()
@@ -4023,8 +4386,29 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
 void MainWindow::showSettingsPanel()
 {
     m_hideTimer->stop();
-    m_settingsPanel->showGeneral(QCursor::pos(), m_engine.hardwareDecoding(),
-                                 m_showIntro);
+    m_settingsPanel->showGeneral(QCursor::pos(), m_engine.hardwareDecoding(), m_showIntro,
+                                 Theme::paletteId(Theme::currentPalette()));
+}
+
+void MainWindow::setUiTheme(const QString& id, bool announce)
+{
+    const Theme::Palette palette = Theme::paletteFromId(id);
+    Theme::setPalette(palette);
+    Theme::apply(*qApp);
+    if (m_emptyState)
+        m_emptyState->refreshTheme();
+    if (m_playlistPanel)
+        m_playlistPanel->refreshTheme();
+    if (m_settingsPanel)
+        m_settingsPanel->refreshTheme();
+    if (m_controlBar)
+        m_controlBar->refreshTheme();
+    for (QWidget* widget : QApplication::allWidgets())
+        widget->update();
+    QSettings().setValue(QStringLiteral("ui/accentTheme"), Theme::paletteId(palette));
+    updateWindowRounding();
+    if (announce)
+        showToast(QStringLiteral("已切换主题：%1").arg(Theme::paletteName(palette)));
 }
 
 void MainWindow::takeScreenshot()
@@ -4208,14 +4592,31 @@ void MainWindow::positionOverlays()
     if (!m_body)
         return;
     const QRect area = m_body->rect();
+    const bool fullscreen = isFullscreenState();
     const bool playlistShown =
-        m_playlistVisible && !m_playlistCollapsed && !isFullscreenState();
+        m_playlistVisible && !m_playlistCollapsed && !fullscreen;
     // 窗口变窄时按可用空间收敛面板宽度，避免把视频区挤没。
     const int playlistWidth = playlistShown ? clampPlaylistWidth(m_playlistWidth)
                                             : m_playlistWidth;
+    const QSize adSize = m_adOverlay ? m_adOverlay->size() : QSize();
+
+    // 窗口缩放动画每帧都会触发 m_body 的 Resize，eventFilter 与显式调用还可能
+    // 在同一帧重复调用本函数。几何与各覆盖层状态都没变时直接跳过，避免十几次
+    // setGeometry / raise 造成子控件重排与 QOpenGLWidget 重复分配默认 FBO。
+    const QList<int> key{
+        area.x(), area.y(), area.width(), area.height(),
+        playlistWidth, int(playlistShown), int(m_playlistVisible),
+        int(m_playlistCollapsed), int(fullscreen), int(m_handleHoverShown),
+        adSize.width(), adSize.height()};
+    if (key == m_lastOverlayKey) {
+        schedulePlaylistResizeCursorUpdate();
+        return;
+    }
+    m_lastOverlayKey = key;
+
     // 覆盖式布局：视频区域铺满到窗口底部，控制栏透明浮在视频之上。
     QRect videoArea(0, 0, area.width(), area.height());
-    if (m_playlistVisible && !isFullscreenState())
+    if (m_playlistVisible && !fullscreen)
         videoArea.setWidth(area.width() - playlistWidth);
 
     m_video->setGeometry(videoArea);
@@ -4251,22 +4652,28 @@ void MainWindow::positionOverlays()
         }
     }
 
-    if (isFullscreenState())
+    if (fullscreen)
         m_titleBar->setGeometry(0, 0, area.width(), 52);
 
     const int overlayWidth = playlistShown ? area.width() - playlistWidth : area.width();
     m_controlBar->setGeometry(0, area.height() - ControlBarHeight, overlayWidth,
                               ControlBarHeight);
 
-    if (playlistShown)
-        m_playlistPanel->raise();
-    if (isFullscreenState() && m_titleBar->isVisible())
-        m_titleBar->raise();
-    m_controlBar->raise();
-    // 字幕位于控制栏之上，避免半透明工具栏遮挡字幕。
-    m_subtitleOverlay->raise();
-    if (m_adOverlay && m_adOverlay->isVisible())
-        m_adOverlay->raise();
+    // 几何动画期间 Z 序、手柄显隐、光标状态都不会变，每帧重复 raise() 与
+    // 状态刷新只会挤占这一帧的预算；动画结束后 finishWindowAnimation 会再
+    // 触发一次完整布局把这些补回来。
+    const bool animating = m_windowTransition || m_windowAnimTimer;
+    if (!animating) {
+        if (playlistShown)
+            m_playlistPanel->raise();
+        if (fullscreen && m_titleBar->isVisible())
+            m_titleBar->raise();
+        m_controlBar->raise();
+        // 字幕位于控制栏之上，避免半透明工具栏遮挡字幕。
+        m_subtitleOverlay->raise();
+        if (m_adOverlay && m_adOverlay->isVisible())
+            m_adOverlay->raise();
+    }
 
     if (m_playlistHandle) {
         // 展开时手柄右边缘紧贴面板左边界；折叠时贴窗口右侧内缘。均垂直居中。
@@ -4277,33 +4684,59 @@ void MainWindow::positionOverlays()
         m_playlistHandle->setGeometry(handleX,
                                       (area.height() - m_playlistHandle->height()) / 2,
                                       handleWidth, m_playlistHandle->height());
-        updatePlaylistHandle();
-        if (m_playlistHandle->isVisible())
-            m_playlistHandle->raise();
+        if (!animating)
+            updatePlaylistHandle();
     }
     // 分隔条与折叠手柄必须压在面板之上，否则面板会挡住拖动区域。
-    if (m_playlistGrip && m_playlistGrip->isVisible())
-        m_playlistGrip->raise();
-    if (m_playlistHandle && m_playlistHandle->isVisible())
-        m_playlistHandle->raise();
-    m_toast->raise();
+    if (!animating) {
+        if (m_playlistGrip && m_playlistGrip->isVisible())
+            m_playlistGrip->raise();
+        if (m_playlistHandle && m_playlistHandle->isVisible())
+            m_playlistHandle->raise();
+        m_toast->raise();
+    }
     // 折叠 / 隐藏 / 全屏 / 几何变化后，分隔条可能已不在鼠标下方，立即还原光标。
+    // 动画期间函数内部会直接返回，不产生额外开销。
     updatePlaylistResizeCursor();
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
     // ---------------------------------------------------------------------
+    // 全局过滤器（qApp->installEventFilter）会收到应用内所有控件的所有事件。
+    // 窗口缩放动画期间 Paint / UpdateRequest / Move / LayoutRequest / Child*
+    // / 各子控件 Resize 会成百上千地涌进来，逐个跑完整拖窗与调宽判定很费。
+    // 这里只放行真正用到的输入类事件和 m_body 的 Resize。
+    // ---------------------------------------------------------------------
+    const QEvent::Type type = event->type();
+    const bool inputEvent =
+        type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
+        || type == QEvent::MouseButtonDblClick || type == QEvent::MouseMove
+        || type == QEvent::Enter || type == QEvent::Leave
+        || type == QEvent::HoverMove || type == QEvent::WindowActivate
+        || type == QEvent::WindowDeactivate || type == QEvent::Wheel
+        || type == QEvent::KeyPress;
+    const bool bodyResize = watched == m_body && type == QEvent::Resize;
+    if (!inputEvent && !bodyResize)
+        return QMainWindow::eventFilter(watched, event);
+
+    // HoverMove 是高频事件，只参与分隔条光标反馈，合并后直接放行。
+    if (type == QEvent::HoverMove) {
+        schedulePlaylistResizeCursorUpdate();
+        return QMainWindow::eventFilter(watched, event);
+    }
+
+    // ---------------------------------------------------------------------
     // 分隔条光标：Enter / Leave 不依赖 mouseTracking，鼠标进出任何子控件都会
     // 投递，因此用它来驱动光标重算，避免移出调宽区域后左右箭头一直不还原。
+    // 同类事件在同一轮事件循环里往往成批出现，合并成一次重算。
     // ---------------------------------------------------------------------
-    switch (event->type()) {
+    switch (type) {
     case QEvent::Enter:
     case QEvent::Leave:
-    case QEvent::HoverMove:
     case QEvent::WindowActivate:
     case QEvent::WindowDeactivate:
-        updatePlaylistResizeCursor();
+        schedulePlaylistResizeCursorUpdate();
         break;
     default:
         break;
@@ -4597,7 +5030,11 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                     resizeEdgesAt(mapFromGlobal(static_cast<QMouseEvent*>(event)
                                                     ->globalPosition().toPoint()),
                                   9);
-                setCursor(cursorForEdges(edges));
+                const Qt::CursorShape shape = cursorForEdges(edges);
+                if (shape != m_edgeCursor) {
+                    m_edgeCursor = shape;
+                    setCursor(shape);
+                }
             }
             if (m_controlBar && !m_controlBar->isVisible())
                 showControls();
@@ -4649,6 +5086,7 @@ void MainWindow::dropEvent(QDropEvent* event)
     QStringList files;
     QStringList directories;
     QString torrent;
+    QString archive;
     for (const QUrl& url : event->mimeData()->urls()) {
         if (!url.isLocalFile())
             continue;
@@ -4658,6 +5096,8 @@ void MainWindow::dropEvent(QDropEvent* event)
         else if (info.isFile() && info.suffix().compare(QStringLiteral("torrent"),
                                                        Qt::CaseInsensitive) == 0)
             torrent = info.absoluteFilePath();
+        else if (info.isFile() && PlaylistManager::isArchiveFile(info.absoluteFilePath()))
+            archive = info.absoluteFilePath();
         else if (info.isFile() && PlaylistManager::isVideoFile(info.absoluteFilePath()))
             files << info.absoluteFilePath();
     }
@@ -4665,6 +5105,13 @@ void MainWindow::dropEvent(QDropEvent* event)
     // 拖入种子文件：直接开播。
     if (!torrent.isEmpty()) {
         playTorrent(torrent);
+        event->acceptProposedAction();
+        return;
+    }
+
+    // 拖入压缩包：先展开包内音视频列表。
+    if (!archive.isEmpty()) {
+        playArchive(archive);
         event->acceptProposedAction();
         return;
     }
@@ -4732,7 +5179,9 @@ void MainWindow::updateWindowRounding()
     DwmSetWindowAttribute(hwnd, 20, &darkMode, sizeof(darkMode)); // 深色标题/边框
     const DWORD preference = (m_windowState == WindowState::Normal) ? 2u : 1u;
     DwmSetWindowAttribute(hwnd, 33, &preference, sizeof(preference));
-    const DWORD borderNone = 0x000D0908u; // 与窗口底色一致的深色描边（COLORREF: #08090D）
+    const QColor edgeColor = Theme::background().darker(125);
+    const DWORD borderNone = (DWORD(edgeColor.blue()) << 16) | (DWORD(edgeColor.green()) << 8) |
+                             DWORD(edgeColor.red()); // 窗口描边跟随窗口底色（COLORREF）
     DwmSetWindowAttribute(hwnd, 34, &borderNone, sizeof(borderNone));
 #endif
 }

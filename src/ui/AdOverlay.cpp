@@ -1,6 +1,7 @@
 #include "ui/AdOverlay.h"
 
 #include "ui/BrandLogo.h"
+#include "ui/Theme.h"
 
 #include <QGraphicsDropShadowEffect>
 #include <QLabel>
@@ -88,8 +89,8 @@ void AdOverlay::paintEvent(QPaintEvent*)
 
     painter.setPen(Qt::NoPen);
     QLinearGradient background(card.topLeft(), card.bottomRight());
-    background.setColorAt(0.0, QColor(0x22, 0x26, 0x38, 242));
-    background.setColorAt(1.0, QColor(0x13, 0x15, 0x20, 242));
+    background.setColorAt(0.0, Theme::withAlpha(Theme::elevated().lighter(112), 242));
+    background.setColorAt(1.0, Theme::withAlpha(Theme::background().lighter(105), 242));
     painter.setBrush(background);
     painter.drawPath(cardPath);
 
@@ -97,9 +98,9 @@ void AdOverlay::paintEvent(QPaintEvent*)
     painter.save();
     painter.setClipPath(cardPath);
     QRadialGradient glow(card.right() - 46, card.top() + 30, 120);
-    glow.setColorAt(0.0, QColor(124, 92, 255, 46));
-    glow.setColorAt(0.55, QColor(53, 207, 255, 16));
-    glow.setColorAt(1.0, QColor(53, 207, 255, 0));
+    glow.setColorAt(0.0, Theme::withAlpha(Theme::accent(), 46));
+    glow.setColorAt(0.55, Theme::withAlpha(Theme::accentSecondary(), 16));
+    glow.setColorAt(1.0, Theme::withAlpha(Theme::accentSecondary(), 0));
     painter.fillRect(card, glow);
     painter.restore();
 

@@ -66,6 +66,41 @@ QStringList PlaylistManager::videoFilters()
     };
 }
 
+QStringList PlaylistManager::audioFilters()
+{
+    return {
+        QStringLiteral("*.mp3"),  QStringLiteral("*.flac"), QStringLiteral("*.wav"),
+        QStringLiteral("*.aac"),  QStringLiteral("*.m4a"),  QStringLiteral("*.ape"),
+        QStringLiteral("*.ogg"),  QStringLiteral("*.oga"),  QStringLiteral("*.opus"),
+        QStringLiteral("*.wma"),  QStringLiteral("*.aiff"), QStringLiteral("*.aif"),
+        QStringLiteral("*.mka"),
+    };
+}
+
+QStringList PlaylistManager::mediaFilters()
+{
+    return videoFilters() + audioFilters();
+}
+
+QStringList PlaylistManager::archiveFilters()
+{
+    return {
+        QStringLiteral("*.zip"),
+        QStringLiteral("*.rar"),
+        QStringLiteral("*.7z"),
+    };
+}
+
+bool PlaylistManager::isArchiveFile(const QString& path)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    for (const QString& filter : archiveFilters()) {
+        if (suffix == filter.mid(2))
+            return true;
+    }
+    return false;
+}
+
 bool PlaylistManager::isNetworkUrl(const QString& path)
 {
     const QUrl url(path);
@@ -92,6 +127,23 @@ bool PlaylistManager::isVideoFile(const QString& path)
     return extensions.contains(suffix);
 }
 
+bool PlaylistManager::isAudioFile(const QString& path)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    static const QSet<QString> extensions = [] {
+        QSet<QString> set;
+        for (const QString& filter : audioFilters())
+            set.insert(filter.mid(2));
+        return set;
+    }();
+    return extensions.contains(suffix);
+}
+
+bool PlaylistManager::isMediaFile(const QString& path)
+{
+    return isVideoFile(path) || isAudioFile(path);
+}
+
 void PlaylistManager::setFiles(const QStringList& files)
 {
     QStringList unique;
@@ -116,7 +168,9 @@ int PlaylistManager::addFile(const QString& file)
     const bool network = isNetworkUrl(file);
     const QString absolute = network ? file.trimmed() : QFileInfo(file).absoluteFilePath();
     const bool torrent = absolute.endsWith(QStringLiteral(".torrent"), Qt::CaseInsensitive);
-    if (!network && (!QFileInfo::exists(absolute) || (!isVideoFile(absolute) && !torrent)))
+    const bool playable =
+        isMediaFile(absolute) || torrent || isArchiveFile(absolute);
+    if (!network && (!QFileInfo::exists(absolute) || !playable))
         return -1;
 
     const int existing = m_files.indexOf(absolute);
@@ -138,7 +192,9 @@ int PlaylistManager::addFiles(const QStringList& files)
         const bool network = isNetworkUrl(file);
         const QString absolute = network ? file.trimmed() : QFileInfo(file).absoluteFilePath();
         const bool torrent = absolute.endsWith(QStringLiteral(".torrent"), Qt::CaseInsensitive);
-        if (!network && (!QFileInfo::exists(absolute) || (!isVideoFile(absolute) && !torrent)))
+        const bool playable =
+            isMediaFile(absolute) || torrent || isArchiveFile(absolute);
+        if (!network && (!QFileInfo::exists(absolute) || !playable))
             continue;
         if (seen.contains(absolute))
             continue;
@@ -158,7 +214,7 @@ int PlaylistManager::scanDirectory(const QString& directory, bool recursive)
     QStringList found;
     QDirIterator::IteratorFlags flags =
         recursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags;
-    QDirIterator it(directory, videoFilters(), QDir::Files | QDir::Readable, flags);
+    QDirIterator it(directory, mediaFilters(), QDir::Files | QDir::Readable, flags);
     while (it.hasNext())
         found << it.next();
 

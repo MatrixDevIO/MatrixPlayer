@@ -22,6 +22,9 @@ class PlaylistPanel : public QFrame {
 public:
     explicit PlaylistPanel(QWidget* parent = nullptr);
 
+    // 主题切换后重建面板 / 列表底色。
+    void refreshTheme();
+
     void setFiles(const QStringList& files, int currentIndex, int playingIndex,
                   const QHash<QString, QString>& titles = QHash<QString, QString>());
     void setEpisodeGroup(const QString& pageUrl, const QList<UrlResolver::Episode>& episodes);
@@ -75,6 +78,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    void applyTheme();
     void rebuildCount();
     void syncExpandAllButton();
     void rebuildItems();

@@ -20,17 +20,31 @@ EmptyState::EmptyState(QWidget* parent)
     auto* button = new QPushButton(QStringLiteral("打开视频"), this);
     button->setCursor(Qt::PointingHandCursor);
     button->setFixedSize(150, 42);
-    button->setStyleSheet(QStringLiteral(
-        "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
-        " stop:0 #7C5CFF, stop:1 #4D7BFF); color: white; border: none;"
-        " border-radius: 21px; font-size: 13px; font-weight: 600; }"
-        "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
-        " stop:0 #8C70FF, stop:1 #5D88FF); }"
-        "QPushButton:pressed { background: #6A4CE8; }"));
     connect(button, &QPushButton::clicked, this, &EmptyState::openClicked);
     button->setObjectName(QStringLiteral("emptyOpenButton"));
     button->move((width() - button->width()) / 2, height() / 2 + 52);
     button->show();
+    refreshTheme();
+}
+
+void EmptyState::refreshTheme()
+{
+    if (auto* button = findChild<QPushButton*>(QStringLiteral("emptyOpenButton"))) {
+        const QString accent = Theme::accentHex();
+        const QString deep = Theme::deepHex();
+        const QString hover = Theme::hoverHex();
+        const QString deepHover = Theme::accentDeep().lighter(112).name();
+        const QString pressed = Theme::accentDeep().darker(110).name();
+        button->setStyleSheet(QStringLiteral(
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+            " stop:0 %1, stop:1 %2); color: white; border: none;"
+            " border-radius: 21px; font-size: 13px; font-weight: 600; }"
+            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+            " stop:0 %3, stop:1 %4); }"
+            "QPushButton:pressed { background: %5; }")
+            .arg(accent, deep, hover, deepHover, pressed));
+    }
+    update();
 }
 
 void EmptyState::resizeEvent(QResizeEvent*)
@@ -56,12 +70,12 @@ void EmptyState::paintEvent(QPaintEvent*)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
 
-    painter.fillRect(rect(), QColor(9, 11, 16));
+    painter.fillRect(rect(), Theme::background());
 
     const QPointF center(width() / 2.0, height() / 2.0);
     QRadialGradient glow(center + QPointF(0, -130), 330);
-    glow.setColorAt(0.0, QColor(124, 92, 255, m_hover ? 46 : 34));
-    glow.setColorAt(1.0, QColor(9, 11, 16, 0));
+    glow.setColorAt(0.0, Theme::withAlpha(Theme::accent(), m_hover ? 46 : 34));
+    glow.setColorAt(1.0, Theme::withAlpha(Theme::background(), 0));
     painter.setPen(Qt::NoPen);
     painter.setBrush(glow);
     painter.drawEllipse(center + QPointF(0, -130), 330, 330);

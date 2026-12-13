@@ -94,11 +94,12 @@ void styleMenu(QMenu& menu){
                         | Qt::NoDropShadowWindowHint);
     menu.setAttribute(Qt::WA_TranslucentBackground, true);
     menu.setStyleSheet(QStringLiteral(
-        "QMenu{background:#161A24;border:1px solid rgba(255,255,255,26);"
+        "QMenu{background:%1;border:1px solid rgba(255,255,255,26);"
         "border-radius:10px;padding:6px;color:#DDE1EC;font-size:12px;}"
         "QMenu::item{padding:7px 26px 7px 14px;border-radius:6px;}"
-        "QMenu::item:selected{background:rgba(124,92,255,120);color:#FFFFFF;}"
-        "QMenu::separator{height:1px;background:rgba(255,255,255,16);margin:5px 8px;}"));
+        "QMenu::item:selected{background:%2;color:#FFFFFF;}"
+        "QMenu::separator{height:1px;background:rgba(255,255,255,16);margin:5px 8px;}")
+        .arg(Theme::elevated().name(), Theme::colorRgba(Theme::accent(), 120)));
 }
 
 class PlaylistDelegate : public QStyledItemDelegate {
@@ -134,7 +135,7 @@ public:
             const bool enabled = type == PlaylistRowType::DownloadAll ||
                                  index.data(Qt::UserRole + 9).toInt() > 0;
             painter->setPen(Qt::NoPen);
-            painter->setBrush(enabled ? QColor(108, 92, 231, hovered ? 230 : 180)
+            painter->setBrush(enabled ? Theme::withAlpha(Theme::accent(), hovered ? 230 : 180)
                                       : QColor(255, 255, 255, 18));
             painter->drawRoundedRect(button, 8, 8);
             painter->setPen(enabled ? Qt::white : QColor(255, 255, 255, 90));
@@ -147,14 +148,14 @@ public:
         const bool playing = index.data(PlayingRole).toBool();
 
         // 每行先铺不透明底色，避免透明 viewport 叠加旧内容导致文字重影/残影。
-        painter->fillRect(option.rect, QColor(0x12, 0x14, 0x1B));
+        painter->fillRect(option.rect, Theme::field());
 
         QRectF box = rowBoxFor(option.rect, type);
 
         if (playing || selected || hovered) {
             QColor background = QColor(255, 255, 255, 10);
             if (playing)
-                background = QColor(124, 92, 255, 38);
+                background = Theme::withAlpha(Theme::accent(), 38);
             else if (selected)
                 background = QColor(255, 255, 255, 22);
             painter->setPen(Qt::NoPen);
@@ -169,9 +170,9 @@ public:
                                      1.5, 1.5);
         }
 
-        // 子项行播放时再描一圈紫色边框：列表里高亮的是具体文件，比底色更容易认。
+        // 子项行播放时再描一圈主题色边框：列表里高亮的是具体文件，比底色更容易认。
         if (playing && isChildRow(type)) {
-            painter->setPen(QPen(QColor(124, 92, 255, 160), 1.0));
+            painter->setPen(QPen(Theme::withAlpha(Theme::accent(), 160), 1.0));
             painter->setBrush(Qt::NoBrush);
             painter->drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
         }
@@ -365,13 +366,7 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
     : QFrame(parent)
 {
     setObjectName(QStringLiteral("playlistPanel"));
-    setStyleSheet(QStringLiteral(
-        "QFrame#playlistPanel { background: #101219;"
-        " border-left: 1px solid rgba(255,255,255,18);"
-        " border-top-left-radius: 16px; border-bottom-left-radius: 16px; }"
-        "QListWidget { background: #12141B; border: none; outline: none;"
-        " border-radius: 10px; }"
-        "QListWidget::item { border: none; }"));
+    applyTheme();
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(14, 16, 14, 14);
@@ -442,8 +437,8 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
     m_list->setUniformItemSizes(false);
     m_list->viewport()->setAutoFillBackground(true);
     QPalette listPalette = m_list->palette();
-    listPalette.setColor(QPalette::Base, QColor(0x12, 0x14, 0x1B));
-    listPalette.setColor(QPalette::Window, QColor(0x12, 0x14, 0x1B));
+    listPalette.setColor(QPalette::Base, Theme::field());
+    listPalette.setColor(QPalette::Window, Theme::field());
     m_list->setPalette(listPalette);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setMouseTracking(true);
@@ -593,6 +588,30 @@ PlaylistPanel::PlaylistPanel(QWidget* parent)
             &PlaylistPanel::toggleAllEpisodeGroups);
 
     m_stack->setCurrentIndex(1);
+}
+
+void PlaylistPanel::applyTheme()
+{
+    setStyleSheet(QStringLiteral(
+        "QFrame#playlistPanel { background: %1;"
+        " border-left: 1px solid rgba(255,255,255,18);"
+        " border-top-left-radius: 16px; border-bottom-left-radius: 16px; }"
+        "QListWidget { background: %2; border: none; outline: none;"
+        " border-radius: 10px; }"
+        "QListWidget::item { border: none; }")
+        .arg(Theme::background().lighter(106).name(), Theme::field().name()));
+}
+
+void PlaylistPanel::refreshTheme()
+{
+    applyTheme();
+    if (m_list) {
+        QPalette listPalette = m_list->palette();
+        listPalette.setColor(QPalette::Base, Theme::field());
+        listPalette.setColor(QPalette::Window, Theme::field());
+        m_list->setPalette(listPalette);
+    }
+    update();
 }
 
 void PlaylistPanel::setFiles(const QStringList& files, int currentIndex, int playingIndex,

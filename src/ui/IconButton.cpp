@@ -122,13 +122,15 @@ void IconButton::paintEvent(QPaintEvent* event)
         const int bottomAlpha = int((checked ? 62 : 30) * strength);
         QLinearGradient gradient(bounds.topLeft(), bounds.bottomLeft());
         if (checked) {
-            gradient.setColorAt(0.0, QColor(124, 92, 255, topAlpha));
-            gradient.setColorAt(1.0, QColor(124, 92, 255, bottomAlpha));
+            const QColor accent = Theme::accent();
+            gradient.setColorAt(0.0, Theme::withAlpha(accent, topAlpha));
+            gradient.setColorAt(1.0, Theme::withAlpha(accent, bottomAlpha));
         } else {
             gradient.setColorAt(0.0, QColor(255, 255, 255, topAlpha));
             gradient.setColorAt(1.0, QColor(255, 255, 255, bottomAlpha));
         }
-        painter.setPen(checked ? QPen(QColor(124, 92, 255, int(120 * strength)), 1.0) : Qt::NoPen);
+        painter.setPen(checked ? QPen(Theme::withAlpha(Theme::accent(), int(120 * strength)), 1.0)
+                              : Qt::NoPen);
         painter.setBrush(gradient);
         painter.drawRoundedRect(bounds, 9, 9);
         if (enabled)

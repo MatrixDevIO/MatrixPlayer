@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MatrixPlayer VERSION 1.0.4 LANGUAGES CXX)
+project(MatrixPlayer VERSION 1.0.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,6 +51,8 @@ set(MATRIXPLAYER_SOURCES
     src/core/TorrentEngine.cpp
     src/core/Dht.h
     src/core/Dht.cpp
+    src/core/ArchiveEngine.h
+    src/core/ArchiveEngine.cpp
 
     src/ui/Theme.h
     src/ui/Theme.cpp
@@ -176,6 +178,19 @@ if(WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/yt-dlp.exe"
                 "$<TARGET_FILE_DIR:MatrixPlayer>/yt-dlp.exe"
         COMMENT "Copying yt-dlp")
+
+    # 7-Zip 命令行负责压缩包（zip / rar / 7z）的目录读取与单文件解压。
+    add_custom_command(TARGET MatrixPlayer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/7zip/7z.exe"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/7zip/7z.dll"
+                "$<TARGET_FILE_DIR:MatrixPlayer>"
+        COMMENT "Copying 7-Zip command line")
+    add_custom_command(TARGET MatrixPlayer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/7zip/License.txt"
+                "$<TARGET_FILE_DIR:MatrixPlayer>/7-Zip-License.txt"
+        COMMENT "Copying 7-Zip license")
 
     # 没有音视频合流格式时，yt-dlp 需要 ffmpeg.exe 下载后合并为本地文件。
     if(FFMPEG_BIN_DIR AND EXISTS "${FFMPEG_BIN_DIR}/ffmpeg.exe")

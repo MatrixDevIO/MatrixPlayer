@@ -10,6 +10,8 @@ class EmptyState : public QWidget {
 
 public:
     explicit EmptyState(QWidget* parent = nullptr);
+    // 主题切换后重建按钮渐变并重绘光晕（主题色在 ctor / paint 时读取）。
+    void refreshTheme();
 
 signals:
     void openClicked();

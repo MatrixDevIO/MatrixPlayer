@@ -1,5 +1,7 @@
 #include "ui/EpisodeDialog.h"
 
+#include "ui/Theme.h"
+
 #include <QAbstractButton>
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -77,12 +79,12 @@ public:
         const bool hovered = option.state & QStyle::State_MouseOver;
         const QRect row = option.rect;
 
-        painter->fillRect(row, QColor(0x12, 0x14, 0x1B));
+        painter->fillRect(row, Theme::field());
 
         const QRectF box = QRectF(row).adjusted(6, 3, -6, -3);
         if (selected) {
-            painter->setPen(QPen(QColor(124, 92, 255, 140), 1.0));
-            painter->setBrush(QColor(124, 92, 255, 48));
+            painter->setPen(QPen(Theme::withAlpha(Theme::accent(), 140), 1.0));
+            painter->setBrush(Theme::withAlpha(Theme::accent(), 48));
             painter->drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 9, 9);
         } else if (hovered) {
             painter->setPen(Qt::NoPen);
@@ -95,7 +97,7 @@ public:
 
         const QRectF badge(box.left() + 10, box.center().y() - 12, 38, 24);
         painter->setPen(Qt::NoPen);
-        painter->setBrush(selected ? QColor(124, 92, 255, 200) : QColor(255, 255, 255, 20));
+        painter->setBrush(selected ? Theme::withAlpha(Theme::accent(), 200) : QColor(255, 255, 255, 20));
         painter->drawRoundedRect(badge, 7, 7);
         QFont numberFont = option.font;
         numberFont.setPixelSize(12);
@@ -131,16 +133,19 @@ EpisodeDialog::EpisodeDialog(const QString& title, const QList<UrlResolver::Epis
     setAttribute(Qt::WA_OpaquePaintEvent, true);
     setWindowModality(Qt::WindowModal);
     setStyleSheet(QStringLiteral(
-        "QDialog { background: #161922; border: 1px solid #2C3242; }"
+        "QDialog { background: %3; border: 1px solid #2C3242; }"
         "QLabel { color: #C9D0E0; }"
-        "QListWidget { background: #12141B; border: 1px solid #242A36; border-radius: 10px;"
+        "QListWidget { background: %4; border: 1px solid #242A36; border-radius: 10px;"
         " outline: none; }"
         "QListWidget::item { background: transparent; }"
-        "QPushButton { background: #6C5CE7; border: none; border-radius: 8px; color: white;"
+        "QPushButton { background: %1; border: none; border-radius: 8px; color: white;"
         " padding: 8px 20px; font-weight: 600; font-size: 13px; }"
-        "QPushButton:hover { background: #7D6FF0; }"
-        "QPushButton#secondary { background: #242936; color: #C9D0E0; }"
-        "QPushButton#secondary:hover { background: #2E3446; }"));
+        "QPushButton:hover { background: %2; }"
+        "QPushButton#secondary { background: %5; color: #C9D0E0; }"
+        "QPushButton#secondary:hover { background: %6; }")
+        .arg(Theme::accentHex(), Theme::hoverHex(), Theme::surface().name(),
+             Theme::field().name(), Theme::elevated().name(),
+             Theme::elevated().lighter(112).name()));
 
     const int itemCount = qMax(1, m_episodes.size());
     const int rows = qMin(itemCount, 11);

@@ -73,6 +73,21 @@ if (-not (Test-Path $ytDlp)) {
 Copy-Item $ytDlp $DistDir -Force
 Write-Host "已复制 yt-dlp.exe"
 
+# 7-Zip 命令行：读取 zip / rar / 7z 压缩包目录并解压单文件。
+$sevenZipDir = Join-Path (Join-Path $PSScriptRoot '..\tools') '7zip'
+foreach ($name in @('7z.exe', '7z.dll')) {
+    $source = Join-Path $sevenZipDir $name
+    if (-not (Test-Path $source)) {
+        throw "找不到 tools\7zip\$name，请检查解压组件是否随项目提供。"
+    }
+    Copy-Item $source $DistDir -Force
+}
+$sevenZipLicense = Join-Path $sevenZipDir 'License.txt'
+if (Test-Path $sevenZipLicense) {
+    Copy-Item $sevenZipLicense (Join-Path $DistDir '7-Zip-License.txt') -Force
+}
+Write-Host "已复制 7-Zip 命令行组件"
+
 # yt-dlp 合并分离的音视频流时依赖 ffmpeg.exe。
 $ffmpegExe = Join-Path $FfmpegBin 'ffmpeg.exe'
 if (Test-Path $ffmpegExe) {

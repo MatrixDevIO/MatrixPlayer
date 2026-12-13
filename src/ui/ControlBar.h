@@ -18,6 +18,9 @@ class ControlBar : public QFrame {
 public:
     explicit ControlBar(QWidget* parent = nullptr);
 
+    // 主题切换后重建音量弹层底色。
+    void refreshTheme();
+
     void setPlaying(bool playing);
     void setTime(qint64 positionMs, qint64 durationMs);
     void setScrubTime(qint64 positionMs);
@@ -32,6 +35,8 @@ public:
     void setSubtitleState(bool hasTracks, bool active);
     void setWallpaperSupported(bool supported);
     void setWallpaperMode(bool active);
+    // 音乐模式：隐藏截图 / 字幕 / 清晰度 / 壁纸等只对视频有意义的入口。
+    void setMusicMode(bool music);
 
 signals:
     void playPauseClicked();
@@ -102,4 +107,5 @@ private:
     int m_loopMode = 1;
     qint64 m_duration = 0;
     bool m_wallpaperSupported = false;
+    bool m_musicMode = false;
 };

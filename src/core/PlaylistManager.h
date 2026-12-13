@@ -46,8 +46,16 @@ public:
     void sortFiles(bool ascending);
 
     static bool isVideoFile(const QString& path);
+    static bool isAudioFile(const QString& path);
+    // 视频 + 音频：播放列表 / 打开对话框 / 文件夹扫描按媒体文件统一判断。
+    static bool isMediaFile(const QString& path);
+    // 支持的压缩包：zip / rar / 7z，打开后展示包内音视频列表。
+    static bool isArchiveFile(const QString& path);
     static bool isNetworkUrl(const QString& path);
     static QStringList videoFilters();
+    static QStringList audioFilters();
+    static QStringList mediaFilters();
+    static QStringList archiveFilters();
 
 signals:
     void playlistChanged();
