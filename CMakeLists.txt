@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MatrixPlayer VERSION 1.0.6 LANGUAGES CXX)
+project(MatrixPlayer VERSION 1.0.9 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -221,6 +221,7 @@ if(WIN32)
                     -QtDir "${_qt_root}"
                     -FfmpegBin "${FFMPEG_BIN_DIR}"
                     -Sdl2Dir "${_sdl2_root}"
+                    -SourceExe "$<TARGET_FILE:MatrixPlayer>"
             DEPENDS MatrixPlayer
             COMMENT "Collecting standalone runtime into dist/MatrixPlayer")
     endif()

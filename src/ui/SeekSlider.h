@@ -13,6 +13,7 @@ public:
     void setSeekable(bool seekable);
     qint64 value() const { return m_value; }
     qint64 maximum() const { return m_maximum; }
+    bool isDragging() const { return m_dragging; }
 
 signals:
     void seekRequested(qint64 positionMs);

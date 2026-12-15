@@ -312,7 +312,9 @@ void ArchiveEngine::play(int index)
     if (cached.exists() && cached.size() > 0 &&
         (file.length <= 0 || cached.size() == file.length)) {
         emit progress(100);
-        emit ready(m_outputPath, QFileInfo(file.path).fileName());
+        // 信号走直连时形参是对 m_outputPath 的引用，槽里 stop() 会把成员清空，
+        // 必须在发射时拷贝一份，否则槽随后拿到的是空路径。
+        emit ready(QString(m_outputPath), QFileInfo(file.path).fileName());
         return;
     }
 
@@ -424,7 +426,8 @@ void ArchiveEngine::handleExtractFinished()
     m_output = nullptr;
 
     emit progress(100);
-    emit ready(m_outputPath,
+    // 同 play() 的缓存命中分支：拷贝后再发射，避免直连槽里 stop() 清空成员。
+    emit ready(QString(m_outputPath),
                m_selectedFileIndex >= 0 && m_selectedFileIndex < m_files.size()
                    ? QFileInfo(m_files.at(m_selectedFileIndex).path).fileName()
                    : m_title);

@@ -2,9 +2,11 @@
 
 #include "core/FFmpegUtils.h"
 
+#include <algorithm>
 #include <vector>
 
 extern "C" {
+#include <libavutil/cpu.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/pixfmt.h>
 }
@@ -27,6 +29,33 @@ AVPixelFormat pickPixelFormat(AVCodecContext* ctx, const AVPixelFormat* formats)
         }
     }
     return formats[0];
+}
+
+// 按分辨率和解码方式挑解码线程数。
+//
+// FFmpeg 的 thread_count = 0 表示「按 CPU 核数自动」，本机 16 核就是 16 个线程。
+// 帧级多线程（FF_THREAD_FRAME）下，每个线程都要保留一份全尺寸的解码帧缓冲，
+// 4K 视频在 16 线程下光帧缓冲就接近 450MB（实测），内存随核数线性膨胀。
+//
+// 切片线程（FF_THREAD_SLICE）把一帧拆给多个线程，不复制帧缓冲，内存占用与线程数
+// 基本无关（实测 4K 切片 4 线程约 71MB，帧级 16 线程约 454MB），所以优先用切片线程，
+// 只在编解码器不支持时才退回帧级多线程并相应收紧线程数。
+int chooseDecoderThreads(int width, int height, bool sliceThreading)
+{
+    const int cores = std::max(1, av_cpu_count());
+    const long long pixels = static_cast<long long>(width) * height;
+
+    if (sliceThreading) {
+        // 内存不吃线程数，4K 软解本身很吃 CPU，留 6 个线程够用。
+        return std::min(cores, pixels >= 3840LL * 2160LL ? 6 : 4);
+    }
+
+    // 帧级多线程：帧缓冲随线程数线性增长，必须按分辨率收紧。
+    if (pixels >= 3840LL * 2160LL)
+        return std::min(cores, 2);
+    if (pixels >= 2560LL * 1440LL)
+        return std::min(cores, 3);
+    return std::min(cores, 4);
 }
 
 struct HwCandidate {
@@ -59,7 +88,7 @@ Decoder::~Decoder()
 }
 
 bool Decoder::open(AVCodecParameters* parameters, AVRational timeBase, bool hwPreferred,
-                   std::string* error)
+                   int maxThreads, std::string* error)
 {
     close();
     if (!parameters) {
@@ -85,13 +114,13 @@ bool Decoder::open(AVCodecParameters* parameters, AVRational timeBase, bool hwPr
     m_isVideo = parameters->codec_type == AVMEDIA_TYPE_VIDEO;
 
     const bool wantHardware = hwPreferred && m_isVideo;
-    if (openInternal(wantHardware, error))
+    if (openInternal(wantHardware, maxThreads, error))
         return true;
 
     // Hardware path failed: retry in software.
     if (wantHardware) {
         closeContext();
-        if (openInternal(false, error))
+        if (openInternal(false, maxThreads, error))
             return true;
     }
 
@@ -99,7 +128,7 @@ bool Decoder::open(AVCodecParameters* parameters, AVRational timeBase, bool hwPr
     return false;
 }
 
-bool Decoder::openInternal(bool hardware, std::string* error)
+bool Decoder::openInternal(bool hardware, int maxThreads, std::string* error)
 {
     const AVCodec* codec = avcodec_find_decoder(m_codecPar->codec_id);
     if (!codec) {
@@ -123,7 +152,16 @@ bool Decoder::openInternal(bool hardware, std::string* error)
     }
 
     m_ctx->pkt_timebase = m_tb;
-    m_ctx->thread_count = 0;
+
+    // 线程策略：限制线程数，并优先使用切片线程，避免帧级多线程把全尺寸解码帧缓冲
+    // 按核数复制一份（这正是播放 4K 时内存占用动辄几百 MB 的主因）。
+    const bool sliceCapable = (codec->capabilities & AV_CODEC_CAP_SLICE_THREADS) != 0;
+    m_ctx->thread_count = chooseDecoderThreads(m_ctx->width, m_ctx->height, sliceCapable);
+    // 低内存模式下再压一档：解码线程少一点，帧缓冲就少几份。
+    if (maxThreads > 0)
+        m_ctx->thread_count = std::min(m_ctx->thread_count, maxThreads);
+    if (sliceCapable)
+        m_ctx->thread_type = FF_THREAD_SLICE;
 
     m_hwActive = false;
     if (hardware) {
@@ -170,7 +208,7 @@ bool Decoder::reopenSoftware(std::string* error)
         return false;
     }
     closeContext();
-    return openInternal(false, error);
+    return openInternal(false, 0, error);
 }
 
 void Decoder::closeContext()

@@ -4,6 +4,7 @@
 #include "core/PlaylistManager.h"
 #include "core/MusicMetadata.h"
 #include "core/UrlResolver.h"
+#include "ui/SettingsPanel.h"
 
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -173,6 +174,10 @@ private:
     void showPlaylistItemMenu(int index, const QPoint& globalPos);
     void showVideoContextMenu(const QPoint& globalPos);
     void showSettingsPanel();
+    // 打开设置面板并切到指定分区（播放设置 / 画面调节 / 字幕设置）。
+    void openSettingsPanel(SettingsPanel::Section section);
+    // 汇总当前播放、画面与字幕状态，供设置面板各分区初始化。
+    SettingsPanel::State settingsPanelState() const;
     // 应用颜色主题：重建全局样式表并刷新自绘控件，选中结果写入设置。
     void setUiTheme(const QString& id, bool announce);
 
@@ -189,6 +194,17 @@ private:
     void switchToStreamCache(qint64 positionMs);
     void handleVideoFrame(const QImage& image, double aspect);
     void toggleWallpaperMode();
+    // 迷你模式：隐藏标题栏与播放列表，缩成紧凑小窗；可切换回普通窗口。
+    // 对外入口（标题栏按钮 / Ctrl+Shift+M / 设置 / 右键菜单）已统一改为无边框模式，
+    // 这里保留内部实现仅用于兼容旧的调用点。
+    void toggleMiniMode();
+    void setMiniMode(bool mini);
+    // 纯沉浸式无边框模式：保持普通窗口尺寸，但隐藏自绘标题栏与播放列表，
+    // 只留播放画面，控制栏与光标自动隐藏；可切换回普通窗口。
+    void toggleImmersiveMode();
+    void setImmersiveMode(bool immersive);
+    // 主窗口不透明度（0.3 - 1.0），设置项持久化在 ui/opacity。
+    void applyWindowOpacity(int percent);
     void createWallpaperTray();
     void updateSubtitleUi();
     void updatePlaylistUi();
@@ -323,8 +339,8 @@ private:
     // 窗口状态切换过程中屏蔽普通几何快照，防止把全屏/最大化尺寸记成普通尺寸。
     bool m_windowTransition = false;
     // 最大化 / 还原过渡动画（nullptr 表示当前没有过渡）。
-    // QVariantAnimation 依赖 Qt 动画框架约 16ms 的统一定时器，高刷屏上仍只有
-    // 60fps；改用 PreciseTimer 按屏幕刷新率驱动，帧数明显提升。
+    // 几何动画使用 PreciseTimer 驱动并限制在 60fps，避免高刷屏上频繁调整
+    // QOpenGLWidget 几何尺寸导致界面重排卡顿。
     QTimer* m_windowAnimTimer = nullptr;
     QRect m_windowAnimStart;
     QRect m_windowAnimTarget;
@@ -340,6 +356,17 @@ private:
 
     bool m_playlistVisible = true;
     bool m_playlistVisibleBeforeFullscreen = true;
+    // 迷你模式状态：进入前的窗口几何与播放列表可见性，退出时原样恢复。
+    bool m_miniMode = false;
+    QByteArray m_geometryBeforeMini;
+    bool m_playlistVisibleBeforeMini = true;
+    // 纯沉浸式无边框模式状态：隐藏标题栏 / 播放列表，只留播放画面。
+    bool m_immersiveMode = false;
+    bool m_playlistVisibleBeforeImmersive = true;
+    // 进入沉浸式前的窗口几何：切换回普通窗口时恢复原尺寸。
+    QByteArray m_geometryBeforeImmersive;
+    // 沉浸模式下浮在右上角的退出按钮（标题栏已隐藏）。
+    IconButton* m_immersiveExitButton = nullptr;
     bool m_showIntro = false;
     bool m_scrubbing = false;
     qint64 m_scrubPosition = 0;

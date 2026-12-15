@@ -3,12 +3,25 @@
 #include "core/FFmpegUtils.h"
 #include "ui/Theme.h"
 
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QFontMetrics>
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QStandardPaths>
 
 #include <algorithm>
+
+static void seekLog(const QString& message)
+{
+    QFile f(QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+                .filePath(QStringLiteral("mp_seek.log")));
+    if (f.open(QIODevice::Append | QIODevice::Text))
+        f.write((QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz "))
+                 + message + QLatin1Char('\n')).toUtf8());
+}
 
 SeekSlider::SeekSlider(QWidget* parent)
     : QWidget(parent)
@@ -29,11 +42,15 @@ void SeekSlider::setRange(qint64 minimum, qint64 maximum)
 
 void SeekSlider::setValue(qint64 value)
 {
-    if (m_dragging)
+    if (m_dragging) {
+        seekLog(QStringLiteral("setValue ignored (dragging) value=%1").arg(value));
         return;
+    }
     const qint64 clamped = std::max(m_minimum, std::min(value, m_maximum));
     if (m_value == clamped)
         return;
+    if (qAbs(clamped - m_value) > 1500)
+        seekLog(QStringLiteral("setValue jump %1 -> %2").arg(m_value).arg(clamped));
     m_value = clamped;
     update();
 }
@@ -145,6 +162,10 @@ void SeekSlider::mousePressEvent(QMouseEvent* event)
         return;
     m_dragging = true;
     m_value = xToValue(static_cast<int>(event->position().x()));
+    seekLog(QStringLiteral("press local=%1,%2 global=%3,%4 value=%5")
+                .arg(event->position().x()).arg(event->position().y())
+                .arg(event->globalPosition().x()).arg(event->globalPosition().y())
+                .arg(m_value));
     emit scrubStarted();
     emit scrubbing(m_value);
     update();
@@ -163,6 +184,9 @@ void SeekSlider::mouseMoveEvent(QMouseEvent* event)
     m_hovered = true;
     if (m_dragging) {
         m_value = xToValue(m_hoverX);
+        seekLog(QStringLiteral("move local=%1,%2 dragging=1 value=%3 trackWidth=%4")
+                    .arg(m_hoverX).arg(event->position().y()).arg(m_value)
+                    .arg(trackRect().width()));
         emit scrubbing(m_value);
     }
     update();
@@ -174,6 +198,10 @@ void SeekSlider::mouseReleaseEvent(QMouseEvent* event)
         return;
     m_dragging = false;
     m_value = xToValue(static_cast<int>(event->position().x()));
+    seekLog(QStringLiteral("release local=%1,%2 global=%3,%4 value=%5")
+                .arg(event->position().x()).arg(event->position().y())
+                .arg(event->globalPosition().x()).arg(event->globalPosition().y())
+                .arg(m_value));
     emit scrubEnded();
     emit seekRequested(m_value);
     update();

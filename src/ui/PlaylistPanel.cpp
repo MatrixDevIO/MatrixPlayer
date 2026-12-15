@@ -92,7 +92,7 @@ QString pageKeyOf(QString url)
 void styleMenu(QMenu& menu){
     menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint
                         | Qt::NoDropShadowWindowHint);
-    menu.setAttribute(Qt::WA_TranslucentBackground, true);
+    Theme::prepareMenu(menu);
     menu.setStyleSheet(QStringLiteral(
         "QMenu{background:%1;border:1px solid rgba(255,255,255,26);"
         "border-radius:10px;padding:6px;color:#DDE1EC;font-size:12px;}"
@@ -595,7 +595,7 @@ void PlaylistPanel::applyTheme()
     setStyleSheet(QStringLiteral(
         "QFrame#playlistPanel { background: %1;"
         " border-left: 1px solid rgba(255,255,255,18);"
-        " border-top-left-radius: 16px; border-bottom-left-radius: 16px; }"
+        " }"
         "QListWidget { background: %2; border: none; outline: none;"
         " border-radius: 10px; }"
         "QListWidget::item { border: none; }")

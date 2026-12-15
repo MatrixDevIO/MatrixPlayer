@@ -3,11 +3,31 @@
 #include "core/FFmpegUtils.h"
 #include "core/PacketQueue.h"
 
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QStandardPaths>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <vector>
+
+namespace {
+QMutex g_seekLogMutex;
+void audioSeekLog(const QString& message)
+{
+    QMutexLocker locker(&g_seekLogMutex);
+    QFile f(QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+                .filePath(QStringLiteral("mp_audio_seek.log")));
+    if (f.open(QIODevice::Append | QIODevice::Text))
+        f.write((QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz "))
+                 + message + QLatin1Char('\n')).toUtf8());
+}
+} // namespace
 
 extern "C" {
 #include <libavutil/channel_layout.h>
@@ -91,6 +111,7 @@ bool AudioPlayer::open(AVCodecParameters* parameters, AVRational timeBase, Packe
     m_queue = queue;
     m_tb = timeBase;
     m_lastFedPts = startTime;
+    m_skipBefore.store(startTime > 0.0 ? startTime : -1.0);
     m_serial = queue ? queue->serial() : 0;
     m_flushEpoch.store(0);
     m_eos.store(false);
@@ -98,7 +119,7 @@ bool AudioPlayer::open(AVCodecParameters* parameters, AVRational timeBase, Packe
     m_muted.store(false);
 
     std::string decoderError;
-    if (!m_decoder.open(parameters, timeBase, false, &decoderError)) {
+    if (!m_decoder.open(parameters, timeBase, false, 0, &decoderError)) {
         if (error)
             *error = decoderError;
         closeDevice();
@@ -242,6 +263,11 @@ void AudioPlayer::flush(double mediaTime)
     } else {
         m_lastFedPts = std::max(0.0, mediaTime);
     }
+    m_skipBefore.store(mediaTime > 0.0 ? mediaTime : -1.0);
+    m_logFramesLeft.store(120);
+    audioSeekLog(QStringLiteral("FLUSH mediaTime=%1 lastFed=%2 serial=%3")
+                     .arg(mediaTime).arg(m_lastFedPts)
+                     .arg(m_queue ? m_queue->serial() : -1));
 
     // The demuxer already bumped the queue serial synchronously; adopt it so
     // packets decoded before the seek are discarded instead of rewinding the
@@ -296,6 +322,7 @@ void AudioPlayer::switchStream(AVCodecParameters* parameters, AVRational timeBas
         SDL_AudioStreamClear(m_stream);
     m_lastFedPts = std::max(0.0, mediaTime);
     SDL_UnlockAudioDevice(m_device);
+    m_skipBefore.store(mediaTime > 0.0 ? mediaTime : -1.0);
     m_flushEpoch.fetch_add(1);
 
     std::lock_guard<std::mutex> lock(m_waitMutex);
@@ -379,7 +406,7 @@ void AudioPlayer::reopenDecoder()
         std::lock_guard<std::mutex> lock(m_decoderMutex);
         m_decoder.close();
         std::string error;
-        m_decoder.open(parameters, timeBase, false, &error);
+        m_decoder.open(parameters, timeBase, false, 0, &error);
     }
     avcodec_parameters_free(&parameters);
 
@@ -395,6 +422,7 @@ void AudioPlayer::reopenDecoder()
         m_lastFedPts = std::max(0.0, time);
         SDL_UnlockAudioDevice(m_device);
     }
+    m_skipBefore.store(time > 0.0 ? time : -1.0);
 }
 
 void AudioPlayer::decodeLoop()
@@ -489,7 +517,7 @@ void AudioPlayer::drainFrames(int epoch)
             break;
         }
 
-        feedFrame(decoded);
+        feedFrame(decoded, epoch);
         av_frame_unref(decoded);
     }
     av_frame_free(&decoded);
@@ -559,8 +587,13 @@ void AudioPlayer::freeResampler()
     m_swrInRate = 0;
 }
 
-void AudioPlayer::feedFrame(AVFrame* frame)
+void AudioPlayer::feedFrame(AVFrame* frame, int epoch)
 {
+    // seek 会递增 flushEpoch。已经开始解码、但卡在 back-pressure 等待里的旧帧
+    // 可能在 flush 之后才走到这里；这种帧既不能消耗 m_skipBefore，也不能把
+    // m_lastFedPts（主时钟）写回 seek 前的位置。全程按世代校验，旧帧直接丢。
+    if (epoch != m_flushEpoch.load(std::memory_order_acquire))
+        return;
     if (!ensureResampler(frame))
         return;
 
@@ -580,7 +613,8 @@ void AudioPlayer::feedFrame(AVFrame* frame)
 
     // Back-pressure: keep at most ~2 seconds of PCM buffered in SDL.
     const int maxBytes = m_outRate * m_outChannels * static_cast<int>(sizeof(float)) * 2;
-    while (m_running.load() && m_device != 0) {
+    while (m_running.load() && m_device != 0 &&
+           epoch == m_flushEpoch.load(std::memory_order_acquire)) {
         int available = 0;
         SDL_LockAudioDevice(m_device);
         if (m_stream)
@@ -596,7 +630,8 @@ void AudioPlayer::feedFrame(AVFrame* frame)
         });
     }
 
-    if (!m_running.load() || m_device == 0 || m_reopenRequested.load())
+    if (!m_running.load() || m_device == 0 || m_reopenRequested.load() ||
+        epoch != m_flushEpoch.load(std::memory_order_acquire))
         return;
 
     int64_t rawPts = frame->best_effort_timestamp;
@@ -616,11 +651,43 @@ void AudioPlayer::feedFrame(AVFrame* frame)
 
     const double duration =
         static_cast<double>(converted) / static_cast<double>(m_outRate);
-    const int bytes = converted * m_outChannels * static_cast<int>(sizeof(float));
+
+    // seek 后 demuxer 从关键帧开始吐数据：目标位置之前的音频整帧丢弃，
+    // 跨越目标的帧裁掉开头一段。否则第一帧到达时会把 m_lastFedPts 写回
+    // 关键帧时间，主时钟（音频）被拽回去，进度条随之回跳——WMV 这类
+    // 关键帧间隔大的格式最明显。
+    const double skipBefore = m_skipBefore.load(std::memory_order_relaxed);
+    if (m_logFramesLeft.load(std::memory_order_relaxed) > 0) {
+        m_logFramesLeft.fetch_sub(1);
+        audioSeekLog(QStringLiteral("FRAME pts=%1 dur=%2 skip=%3 lastFed=%4 serial=%5")
+                         .arg(pts, 0, 'f', 3).arg(duration, 0, 'f', 3)
+                         .arg(skipBefore, 0, 'f', 3).arg(m_lastFedPts, 0, 'f', 3)
+                         .arg(m_serial));
+    }
+    int skipSamples = 0;
+    if (skipBefore >= 0.0) {
+        if (pts + duration <= skipBefore)
+            return;
+        if (pts < skipBefore) {
+            skipSamples = static_cast<int>(std::lround((skipBefore - pts) * m_outRate));
+            if (skipSamples >= converted)
+                return;
+        }
+        // 期间若又发生了一次 seek，新 flush 会重设 m_skipBefore；旧帧不能
+        // 把新标记清掉，否则下一轮关键帧数据又会漏进来。
+        if (epoch != m_flushEpoch.load(std::memory_order_acquire))
+            return;
+        m_skipBefore.store(-1.0, std::memory_order_relaxed);
+    }
+
+    const uint8_t* data = reinterpret_cast<const uint8_t*>(buffer.data()) +
+                          static_cast<size_t>(skipSamples) * m_outChannels * sizeof(float);
+    const int bytes =
+        (converted - skipSamples) * m_outChannels * static_cast<int>(sizeof(float));
 
     SDL_LockAudioDevice(m_device);
-    if (m_stream) {
-        if (SDL_AudioStreamPut(m_stream, buffer.data(), bytes) == 0)
+    if (m_stream && epoch == m_flushEpoch.load(std::memory_order_acquire)) {
+        if (SDL_AudioStreamPut(m_stream, data, bytes) == 0)
             m_lastFedPts = pts + duration;
     }
     SDL_UnlockAudioDevice(m_device);

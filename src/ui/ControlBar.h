@@ -37,6 +37,10 @@ public:
     void setWallpaperMode(bool active);
     // 音乐模式：隐藏截图 / 字幕 / 清晰度 / 壁纸等只对视频有意义的入口。
     void setMusicMode(bool music);
+    // 迷你模式：小窗下不提供播放列表面板入口。
+    void setMiniMode(bool mini);
+    // 无边框模式：只留画面，控制栏不显示播放列表入口。
+    void setPlaylistButtonHidden(bool hidden);
 
 signals:
     void playPauseClicked();
@@ -45,6 +49,8 @@ signals:
     void stopClicked();
     void seekRequested(qint64 positionMs);
     void scrubbing(qint64 positionMs);
+    void scrubStarted();
+    void scrubEnded();
     void volumeChanged(int volume);
     void muteToggled();
     void speedMenuRequested();
@@ -108,4 +114,6 @@ private:
     qint64 m_duration = 0;
     bool m_wallpaperSupported = false;
     bool m_musicMode = false;
+    bool m_miniMode = false;
+    bool m_playlistButtonHidden = false;
 };

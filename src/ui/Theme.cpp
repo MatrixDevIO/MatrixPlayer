@@ -1,6 +1,7 @@
 #include "ui/Theme.h"
 
 #include <QApplication>
+#include <QMenu>
 #include <QFont>
 #include <QPalette>
 
@@ -46,11 +47,24 @@ const PaletteColors& colorsFor(Palette palette)
 }
 
 Palette g_palette = Palette::Violet;
+// 用户自定义主题色；无效颜色表示未启用。
+QColor g_customAccent;
+
+// 由自定义主题色派生出渐变的收尾色：偏移色相并调整明度。
+// 灰色（无色相）时退化为单纯的明暗变化。
+QColor deriveAccent(const QColor& base, int hueShift, int valueShift)
+{
+    const int hue = base.hsvHue();
+    if (hue < 0)
+        return valueShift >= 0 ? base.lighter(140) : base.darker(135);
+    return QColor::fromHsv((hue + hueShift + 360) % 360, base.hsvSaturation(),
+                           qBound(0, base.value() + valueShift, 255));
+}
 
 // 在深色基底上混入一定比例的主题强调色，得到随主题轻微变色的窗口底色。
 QColor tinted(const QColor& base, qreal ratio)
 {
-    const QColor accentColor = colorsFor(g_palette).accent;
+    const QColor accentColor = accent();
     auto mix = [ratio](int baseValue, int accentValue) {
         return qRound(baseValue + (accentValue - baseValue) * ratio);
     };
@@ -117,9 +131,37 @@ Palette currentPalette() { return g_palette; }
 
 void setPalette(Palette palette) { g_palette = palette; }
 
-QColor accent() { return colorsFor(g_palette).accent; }
-QColor accentSecondary() { return colorsFor(g_palette).secondary; }
-QColor accentDeep() { return colorsFor(g_palette).deep; }
+void setCustomAccent(const QColor& color) { g_customAccent = color.isValid() ? color : QColor(); }
+
+QColor customAccent() { return g_customAccent; }
+
+bool isCustomAccent() { return g_customAccent.isValid(); }
+
+QString currentThemeId()
+{
+    return isCustomAccent() ? QStringLiteral("custom") : paletteId(g_palette);
+}
+
+QColor accent()
+{
+    if (g_customAccent.isValid())
+        return g_customAccent;
+    return colorsFor(g_palette).accent;
+}
+
+QColor accentSecondary()
+{
+    if (g_customAccent.isValid())
+        return deriveAccent(g_customAccent, 32, 35);
+    return colorsFor(g_palette).secondary;
+}
+
+QColor accentDeep()
+{
+    if (g_customAccent.isValid())
+        return deriveAccent(g_customAccent, -18, -50);
+    return colorsFor(g_palette).deep;
+}
 
 QColor paletteAccent(Palette palette) { return colorsFor(palette).accent; }
 QColor paletteSecondary(Palette palette) { return colorsFor(palette).secondary; }
@@ -353,6 +395,12 @@ QWidget#body {
              elevated().name())
         .arg(control().name(), control().lighter(112).name(), control().darker(112).name(),
              field().name(), background().name(), background().darker(125).name());
+}
+
+void prepareMenu(QMenu& menu)
+{
+    menu.setAttribute(Qt::WA_TranslucentBackground, true);
+    menu.setAutoFillBackground(false);
 }
 
 void apply(QApplication& app)

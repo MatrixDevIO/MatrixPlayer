@@ -342,14 +342,15 @@ public:
         setObjectName(QStringLiteral("colorPickerPopup"));
         setWindowTitle(QStringLiteral("选择字幕颜色"));
         setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+        // 不透明实心背景：整块弹窗自带底色，避免圆角外或边缘露出透明镂空。
+        setAttribute(Qt::WA_TranslucentBackground, false);
         setAutoFillBackground(true);
         const QColor popupColor = Theme::background().darker(112);
         QPalette popupPalette = palette();
         popupPalette.setColor(QPalette::Window, popupColor);
         setPalette(popupPalette);
         setStyleSheet(QStringLiteral(
-            "QDialog#colorPickerPopup { background: %3; border: 1px solid rgba(255,255,255,38);"
-            " border-radius: 14px; }"
+            "QDialog#colorPickerPopup { background: %3; border: 1px solid rgba(255,255,255,38); }"
             "QLabel#colorPickerTitle { color: #F2F4FA; font-size: 14px; font-weight: 700; }"
             "QLabel#colorPickerLabel { color: rgba(230,235,246,220); font-size: 12px; }"
             "QLineEdit#hexInput { background: rgba(255,255,255,10); color: #FFFFFF;"
@@ -511,26 +512,78 @@ SettingsPanel::SettingsPanel(QWidget* parent)
     : QFrame(parent)
 {
     setWindowFlags(Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-    setAttribute(Qt::WA_TranslucentBackground, false);
-    setAutoFillBackground(true);
+    // 仅圆角外保持透明；主体背景由 paintEvent 绘制为不透明色。
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    setAutoFillBackground(false);
     setObjectName(QStringLiteral("settingsPanel"));
     applyTheme();
 
-    m_content = new QVBoxLayout(this);
-    m_content->setContentsMargins(18, 16, 18, 18);
+    auto* root = new QVBoxLayout(this);
+    // 标题栏上方保留 8px 留白。
+    root->setContentsMargins(18, 8, 18, 18);
+    root->setSpacing(10);
+
+    // 顶部标题栏：统一关闭按钮，各分区不再重复标题；同时作为拖动把手。
+    auto* header = new QWidget(this);
+    header->setCursor(Qt::OpenHandCursor);
+    m_dragHandle = header;
+    auto* headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    auto* title = new QLabel(QStringLiteral("设置"), header);
+    title->setObjectName(QStringLiteral("panelTitle"));
+    auto* close = new IconButton(IconButton::Icon::Close, header);
+    close->setIconSize(12);
+    close->setFixedSize(24, 24);
+    connect(close, &QAbstractButton::clicked, this, &QWidget::hide);
+    headerLayout->addWidget(title);
+    headerLayout->addStretch(1);
+    headerLayout->addWidget(close);
+    root->addWidget(header);
+
+    // 分区页签：播放设置 / 画面调节 / 字幕设置。
+    auto* tabRow = new QHBoxLayout;
+    tabRow->setContentsMargins(0, 0, 0, 0);
+    tabRow->setSpacing(6);
+    const auto addTab = [this, tabRow](Section section, const QString& label) {
+        auto* button = new QPushButton(label, this);
+        button->setObjectName(QStringLiteral("sectionTab"));
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        connect(button, &QPushButton::clicked, this, [this, section] { setSection(section); });
+        m_tabButtons.push_back(button);
+        tabRow->addWidget(button, 1);
+    };
+    addTab(Section::Playback, QStringLiteral("播放设置"));
+    addTab(Section::Picture, QStringLiteral("画面调节"));
+    addTab(Section::Subtitle, QStringLiteral("字幕设置"));
+    root->addLayout(tabRow);
+
+    m_content = new QVBoxLayout;
+    m_content->setContentsMargins(0, 0, 0, 0);
     m_content->setSpacing(10);
+    root->addLayout(m_content);
+
     setFixedWidth(300);
+}
+
+void SettingsPanel::paintEvent(QPaintEvent* event)
+{
+    QFrame::paintEvent(event);
+
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const QRectF bounds = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    QPainterPath panel;
+    panel.addRoundedRect(bounds, 16, 16);
+    painter.fillPath(panel, Theme::background().darker(112));
+    painter.setPen(QPen(QColor(255, 255, 255, 32), 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(panel);
 }
 
 void SettingsPanel::applyTheme()
 {
-    const QColor panelColor = Theme::background().darker(112);
-    QPalette panelPalette = palette();
-    panelPalette.setColor(QPalette::Window, panelColor);
-    setPalette(panelPalette);
     setStyleSheet(QStringLiteral(
-        "QFrame#settingsPanel { background-color: %1;"
-        " border: 1px solid rgba(255,255,255,32); border-radius: 16px; }"
         "QLabel#panelTitle { color: #F2F4FA; font-size: 14px; font-weight: 700; }"
         "QLabel#panelHint { color: rgba(255,255,255,95); font-size: 11px; }"
         "QLabel#sliderLabel { color: rgba(230,235,246,205); font-size: 12px; }"
@@ -538,8 +591,13 @@ void SettingsPanel::applyTheme()
         "QPushButton#miniAction { background: rgba(255,255,255,12);"
         " border: 1px solid rgba(255,255,255,20); border-radius: 8px;"
         " color: #DCE1EC; padding: 6px 12px; font-size: 12px; }"
-        "QPushButton#miniAction:hover { background: rgba(255,255,255,24); }")
-        .arg(panelColor.name()));
+        "QPushButton#miniAction:hover { background: rgba(255,255,255,24); }"
+        "QPushButton#sectionTab { background: rgba(255,255,255,10);"
+        " border: 1px solid rgba(255,255,255,20); border-radius: 8px;"
+        " color: #DCE1EC; padding: 5px 0; font-size: 12px; font-weight: 600; }"
+        "QPushButton#sectionTab:hover { background: rgba(255,255,255,24); }"
+        "QPushButton#sectionTab:checked { background: %1; border-color: %1; color: white; }")
+        .arg(Theme::accentHex()));
 }
 
 void SettingsPanel::refreshTheme()
@@ -557,22 +615,7 @@ void SettingsPanel::clearContent(){
         delete item;
     }
     m_colorButtons.clear();
-}
-
-QWidget* SettingsPanel::makeSectionTitle(const QString& text){
-    auto* header = new QWidget(this);
-    auto* layout = new QHBoxLayout(header);
-    layout->setContentsMargins(0, 0, 0, 0);
-    auto* title = new QLabel(text, header);
-    title->setObjectName(QStringLiteral("panelTitle"));
-    auto* close = new IconButton(IconButton::Icon::Close, header);
-    close->setIconSize(12);
-    close->setFixedSize(24, 24);
-    connect(close, &QAbstractButton::clicked, this, &QWidget::hide);
-    layout->addWidget(title);
-    layout->addStretch(1);
-    layout->addWidget(close);
-    return header;
+    m_lowMemoryBox = nullptr;
 }
 
 void SettingsPanel::appendAbout()
@@ -625,79 +668,121 @@ QWidget* SettingsPanel::makeSliderRow(const QString& label, int minimum, int max
     return row;
 }
 
-void SettingsPanel::showPicture(const QPoint& anchor, int brightness, int contrast,
-                                int saturation)
+void SettingsPanel::showSection(const QPoint& anchor, Section section, const State& state)
+{
+    m_state = state;
+    m_section = section;
+    renderSection();
+
+    // 面板高度取三个页签内容高度的最大值并固定下来，切换页签时不再改变尺寸或位置。
+    int maxHeight = 0;
+    for (Section candidate : {Section::Playback, Section::Picture, Section::Subtitle}) {
+        m_section = candidate;
+        renderSection();
+        if (QLayout* root = layout()) {
+            root->invalidate();
+            root->activate();
+            maxHeight = std::max(maxHeight, root->sizeHint().height());
+        }
+    }
+    m_section = section;
+    renderSection();
+    if (maxHeight > 0)
+        setFixedHeight(maxHeight);
+
+    positionPanel(anchor);
+}
+
+void SettingsPanel::setSection(Section section)
+{
+    if (m_section == section)
+        return;
+    m_section = section;
+    renderSection();
+    // 页签切换不重新对准打开位置，保持面板当前位置稳定。
+    keepPanelOnScreen();
+}
+
+void SettingsPanel::renderSection()
 {
     clearContent();
-    m_content->addWidget(makeSectionTitle(QStringLiteral("画面调节")));
+    switch (m_section) {
+    case Section::Playback:
+        buildPlaybackSection();
+        break;
+    case Section::Picture:
+        buildPictureSection();
+        break;
+    case Section::Subtitle:
+        buildSubtitleSection();
+        break;
+    }
+    updateTabStates();
+    appendAbout();
+    // 固定高度下把多余空间放在底部，避免内容被拉伸变形。
+    m_content->addStretch(1);
+}
 
-    int b = brightness;
-    int c = contrast;
-    int s = saturation;
-    m_brightness = b;
-    m_contrast = c;
-    m_saturation = s;
+void SettingsPanel::updateTabStates()
+{
+    for (int i = 0; i < m_tabButtons.size(); ++i) {
+        const QSignalBlocker blocker(m_tabButtons.at(i));
+        m_tabButtons.at(i)->setChecked(static_cast<int>(m_section) == i);
+    }
+}
+
+void SettingsPanel::buildPictureSection()
+{
     auto emitPicture = [this] {
-        emit pictureChanged(m_brightness, m_contrast, m_saturation);
+        emit pictureChanged(m_state.brightness, m_state.contrast, m_state.saturation);
     };
 
-    m_content->addWidget(makeSliderRow(QStringLiteral("亮度"), -100, 100, b, QString(),
-                                       &m_brightness, [emitPicture](int) { emitPicture(); }));
-    m_content->addWidget(makeSliderRow(QStringLiteral("对比度"), -100, 100, c, QString(),
-                                       &m_contrast, [emitPicture](int) { emitPicture(); }));
-    m_content->addWidget(makeSliderRow(QStringLiteral("饱和度"), -100, 100, s, QString(),
-                                       &m_saturation, [emitPicture](int) { emitPicture(); }));
+    m_content->addWidget(makeSliderRow(QStringLiteral("亮度"), -100, 100, m_state.brightness,
+                                       QString(), &m_state.brightness,
+                                       [emitPicture](int) { emitPicture(); }));
+    m_content->addWidget(makeSliderRow(QStringLiteral("对比度"), -100, 100, m_state.contrast,
+                                       QString(), &m_state.contrast,
+                                       [emitPicture](int) { emitPicture(); }));
+    m_content->addWidget(makeSliderRow(QStringLiteral("饱和度"), -100, 100, m_state.saturation,
+                                       QString(), &m_state.saturation,
+                                       [emitPicture](int) { emitPicture(); }));
 
     auto* reset = new QPushButton(QStringLiteral("恢复默认"), this);
     reset->setObjectName(QStringLiteral("miniAction"));
     reset->setCursor(Qt::PointingHandCursor);
     connect(reset, &QPushButton::clicked, this, [this] {
-        // Rebuild with defaults and push the change.
+        m_state.brightness = 0;
+        m_state.contrast = 0;
+        m_state.saturation = 0;
         emit pictureChanged(0, 0, 0);
-        QPoint anchor = pos() + QPoint(width() / 2, height());
-        showPicture(anchor, 0, 0, 0);
+        // 重建当前页签，让滑杆回到默认位置。
+        renderSection();
+        keepPanelOnScreen();
     });
     m_content->addWidget(reset, 0, Qt::AlignRight);
-
-    appendAbout();
-    positionPanel(anchor);
 }
 
-void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const QColor& color,
-                                 bool colorOverride, int position, double offsetPercent,
-                                 bool enabled, double outlineScale, bool outlineOverride)
+void SettingsPanel::buildSubtitleSection()
 {
-    clearContent();
-
-    m_fontScale = fontScale;
-    m_color = color.isValid() ? color : QColor(255, 255, 255);
-    m_colorOverride = colorOverride;
-    m_position = position;
-    m_offset = offsetPercent;
-    m_enabled = enabled;
-    m_outlineScale = outlineScale;
-    m_outlineOverride = outlineOverride;
-
-    m_content->addWidget(makeSectionTitle(QStringLiteral("字幕设置")));
-
     auto* visibilityBox = new QCheckBox(QStringLiteral("显示字幕"), this);
-    visibilityBox->setChecked(m_enabled);
+    visibilityBox->setChecked(m_state.subtitleEnabled);
     connect(visibilityBox, &QCheckBox::toggled, this, [this](bool checked) {
-        m_enabled = checked;
+        m_state.subtitleEnabled = checked;
         emit subtitleVisibilityChanged(checked);
     });
     m_content->addWidget(visibilityBox);
 
     auto emitAppearance = [this] {
-        emit subtitleAppearanceChanged(m_fontScale, m_color, m_colorOverride, m_position,
-                                       m_offset);
+        emit subtitleAppearanceChanged(m_state.subtitleFontScale, m_state.subtitleColor,
+                                       m_state.subtitleColorOverride, m_state.subtitlePosition,
+                                       m_state.subtitleOffset);
     };
 
-    int scalePercent = static_cast<int>(std::lround(m_fontScale * 100.0));
+    int scalePercent = static_cast<int>(std::lround(m_state.subtitleFontScale * 100.0));
     m_content->addWidget(makeSliderRow(
         QStringLiteral("字号"), 50, 200, scalePercent, QStringLiteral("%"), &scalePercent,
         [this, emitAppearance](int v) {
-            m_fontScale = v / 100.0;
+            m_state.subtitleFontScale = v / 100.0;
             emitAppearance();
         }));
 
@@ -708,9 +793,9 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
     positionLabel->setObjectName(QStringLiteral("sliderLabel"));
     auto* combo = new QComboBox(positionRow);
     combo->addItems({QStringLiteral("顶部"), QStringLiteral("居中"), QStringLiteral("底部")});
-    combo->setCurrentIndex(std::max(0, std::min(2, m_position)));
+    combo->setCurrentIndex(std::max(0, std::min(2, m_state.subtitlePosition)));
     connect(combo, &QComboBox::currentIndexChanged, this, [this, emitAppearance](int index) {
-        m_position = index;
+        m_state.subtitlePosition = index;
         emitAppearance();
     });
     positionLayout->addWidget(positionLabel);
@@ -718,11 +803,11 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
     positionLayout->addWidget(combo);
     m_content->addWidget(positionRow);
 
-    int offset = static_cast<int>(std::lround(m_offset));
+    int offset = static_cast<int>(std::lround(m_state.subtitleOffset));
     m_content->addWidget(makeSliderRow(
         QStringLiteral("垂直偏移"), -50, 50, offset, QStringLiteral("%"), &offset,
         [this, emitAppearance](int v) {
-            m_offset = v;
+            m_state.subtitleOffset = v;
             emitAppearance();
         }));
 
@@ -749,8 +834,8 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
                            "QPushButton:checked { border: 2px solid %2; }")
                 .arg(preset.name(), Theme::accentHex()));
         connect(button, &QPushButton::clicked, this, [this, preset, emitAppearance] {
-            m_color = preset;
-            m_colorOverride = true;
+            m_state.subtitleColor = preset;
+            m_state.subtitleColorOverride = true;
             updateColorButtons();
             emitAppearance();
         });
@@ -762,10 +847,10 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
     custom->setObjectName(QStringLiteral("miniAction"));
     custom->setCursor(Qt::PointingHandCursor);
     connect(custom, &QPushButton::clicked, this, [this, emitAppearance] {
-        const QColor chosen = pickSubtitleColor(m_color, this);
+        const QColor chosen = pickSubtitleColor(m_state.subtitleColor, this);
         if (chosen.isValid()) {
-            m_color = chosen;
-            m_colorOverride = true;
+            m_state.subtitleColor = chosen;
+            m_state.subtitleColorOverride = true;
             updateColorButtons();
             emitAppearance();
         }
@@ -777,48 +862,85 @@ void SettingsPanel::showSubtitle(const QPoint& anchor, double fontScale, const Q
     m_content->addWidget(colorRow);
 
     auto* overrideBox = new QCheckBox(QStringLiteral("覆盖字幕自带颜色"), this);
-    overrideBox->setChecked(m_colorOverride);
+    overrideBox->setChecked(m_state.subtitleColorOverride);
     connect(overrideBox, &QCheckBox::toggled, this, [this, emitAppearance](bool checked) {
-        m_colorOverride = checked;
+        m_state.subtitleColorOverride = checked;
         emitAppearance();
     });
     m_content->addWidget(overrideBox);
 
-    int outline = static_cast<int>(std::lround(m_outlineScale * 100.0));
+    int outline = static_cast<int>(std::lround(m_state.subtitleOutlineScale * 100.0));
     m_content->addWidget(makeSliderRow(
         QStringLiteral("描边粗细"), 0, 30, outline, QStringLiteral("%"), &outline,
         [this](int v) {
-            m_outlineScale = v / 100.0;
-            emit subtitleOutlineChanged(m_outlineScale, m_outlineOverride);
+            m_state.subtitleOutlineScale = v / 100.0;
+            emit subtitleOutlineChanged(m_state.subtitleOutlineScale,
+                                        m_state.subtitleOutlineOverride);
         }));
 
     auto* outlineOverrideBox = new QCheckBox(QStringLiteral("覆盖字幕自带描边"), this);
-    outlineOverrideBox->setChecked(m_outlineOverride);
+    outlineOverrideBox->setChecked(m_state.subtitleOutlineOverride);
     connect(outlineOverrideBox, &QCheckBox::toggled, this, [this](bool checked) {
-        m_outlineOverride = checked;
-        emit subtitleOutlineChanged(m_outlineScale, m_outlineOverride);
+        m_state.subtitleOutlineOverride = checked;
+        emit subtitleOutlineChanged(m_state.subtitleOutlineScale,
+                                    m_state.subtitleOutlineOverride);
     });
     m_content->addWidget(outlineOverrideBox);
 
     updateColorButtons();
-    positionPanel(anchor);
 }
 
-void SettingsPanel::showGeneral(const QPoint& anchor, bool hardware, bool showIntro,
-                                const QString& themeId)
+void SettingsPanel::buildPlaybackSection()
 {
-    clearContent();
-    m_content->addWidget(makeSectionTitle(QStringLiteral("播放设置")));
-
     auto* hardwareBox = new QCheckBox(QStringLiteral("启用硬件解码"), this);
-    hardwareBox->setChecked(hardware);
-    connect(hardwareBox, &QCheckBox::toggled, this, &SettingsPanel::hardwareChanged);
+    hardwareBox->setChecked(m_state.hardwareDecoding);
+    connect(hardwareBox, &QCheckBox::toggled, this, [this](bool checked) {
+        m_state.hardwareDecoding = checked;
+        emit hardwareChanged(checked);
+    });
     m_content->addWidget(hardwareBox);
 
+    // 低内存模式：降低解码输出分辨率，收窄帧队列与包队列，显著降低内存占用。
+    m_lowMemoryBox = new QCheckBox(QStringLiteral("低内存模式（输出限 1080p）"), this);
+    m_lowMemoryBox->setChecked(m_state.lowMemory);
+    m_lowMemoryBox->setToolTip(QStringLiteral(
+        "解码输出压到 1080p，并减少帧队列、视频包队列与解码线程，显著降低内存占用；"
+        "高清源会被放大显示。"));
+    connect(m_lowMemoryBox, &QCheckBox::toggled, this, [this](bool checked) {
+        m_state.lowMemory = checked;
+        emit lowMemoryChanged(checked);
+    });
+    m_content->addWidget(m_lowMemoryBox);
+
     auto* introBox = new QCheckBox(QStringLiteral("启动时显示品牌开场动画"), this);
-    introBox->setChecked(showIntro);
-    connect(introBox, &QCheckBox::toggled, this, &SettingsPanel::introChanged);
+    introBox->setChecked(m_state.showIntro);
+    connect(introBox, &QCheckBox::toggled, this, [this](bool checked) {
+        m_state.showIntro = checked;
+        emit introChanged(checked);
+    });
     m_content->addWidget(introBox);
+
+    // 窗口外观：无边框模式与主窗口透明度。
+    m_content->addSpacing(4);
+    auto* windowLabel = new QLabel(QStringLiteral("窗口外观"), this);
+    windowLabel->setObjectName(QStringLiteral("sliderLabel"));
+    m_content->addWidget(windowLabel);
+
+    auto* borderlessBox = new QCheckBox(QStringLiteral("无边框模式（沉浸看片）"), this);
+    borderlessBox->setChecked(m_state.borderlessMode);
+    borderlessBox->setToolTip(QStringLiteral(
+        "隐藏标题栏与播放列表，只留画面；窗口尺寸保持不变，"
+        "按 Ctrl+Shift+M 或 Esc 回到普通窗口。"));
+    connect(borderlessBox, &QCheckBox::toggled, this, [this](bool checked) {
+        m_state.borderlessMode = checked;
+        emit borderlessModeChanged(checked);
+    });
+    m_content->addWidget(borderlessBox);
+
+    m_content->addWidget(makeSliderRow(
+        QStringLiteral("窗口透明度"), 30, 100, m_state.windowOpacity, QStringLiteral("%"),
+        &m_state.windowOpacity,
+        [this](int v) { emit windowOpacityChanged(v); }));
 
     auto* hint = new QLabel(
         QStringLiteral("优先使用 D3D11VA / VideoToolbox / VAAPI，失败时自动回退软件解码。"
@@ -855,17 +977,62 @@ void SettingsPanel::showGeneral(const QPoint& anchor, bool hardware, bool showIn
                 .arg(Theme::paletteAccent(palette).name(),
                      Theme::paletteSecondary(palette).name()));
         const QString id = Theme::paletteId(palette);
-        swatch->setChecked(id == themeId);
+        swatch->setChecked(id == m_state.themeId);
         connect(swatch, &QPushButton::clicked, this, [this, id] {
+            m_state.themeId = id;
             emit themeSelected(id);
         });
         themeGroup->addButton(swatch);
         themeLayout->addWidget(swatch);
     }
+
+    // 自定义主题色：点击取色后立即应用，选择结果由外层保存。
+    const auto swatchStyle = [](const QString& stops) {
+        return QStringLiteral("QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+                              " %1); border-radius: 12px;"
+                              " border: 2px solid rgba(255,255,255,28); }"
+                              "QPushButton:hover { border-color: rgba(255,255,255,90); }"
+                              "QPushButton:checked { border: 2px solid #FFFFFF; }")
+            .arg(stops);
+    };
+    const auto customStops = [](const QColor& color) {
+        return QStringLiteral("stop:0 %1, stop:1 %2")
+            .arg(color.lighter(140).name(), color.darker(115).name());
+    };
+    const bool customActive = m_state.themeId == QLatin1String("custom");
+    auto* customSwatch = new QPushButton(themeRow);
+    customSwatch->setFixedSize(24, 24);
+    customSwatch->setCursor(Qt::PointingHandCursor);
+    customSwatch->setCheckable(true);
+    customSwatch->setToolTip(QStringLiteral("自定义主题色…"));
+    customSwatch->setStyleSheet(
+        customActive && m_state.customThemeColor.isValid()
+            ? swatchStyle(customStops(m_state.customThemeColor))
+            : swatchStyle(QStringLiteral("stop:0 #FF5F6D, stop:0.25 #FFC371, stop:0.5 #47E5BC,"
+                                         " stop:0.75 #4A9BFF, stop:1 #B46BFF")));
+    customSwatch->setChecked(customActive);
+    connect(customSwatch, &QPushButton::clicked, this, [this, customSwatch, swatchStyle,
+                                                         customStops] {
+        const QColor initial = m_state.customThemeColor.isValid() ? m_state.customThemeColor
+                                                                  : Theme::accent();
+        const QColor chosen = pickSubtitleColor(initial, this);
+        if (!chosen.isValid()) {
+            customSwatch->setChecked(m_state.themeId == QLatin1String("custom"));
+            return;
+        }
+        m_state.themeId = QStringLiteral("custom");
+        m_state.customThemeColor = chosen;
+        customSwatch->setStyleSheet(swatchStyle(customStops(chosen)));
+        customSwatch->setChecked(true);
+        emit customThemeSelected(chosen);
+    });
+    themeGroup->addButton(customSwatch);
+    themeLayout->addWidget(customSwatch);
     themeLayout->addStretch(1);
     m_content->addWidget(themeRow);
 
-    auto* themeHint = new QLabel(QStringLiteral("主题色会应用到按钮、滑杆与选中态。"), this);
+    auto* themeHint = new QLabel(
+        QStringLiteral("主题色会应用到按钮、滑杆与选中态；点右侧彩色圆点可自定义颜色。"), this);
     themeHint->setObjectName(QStringLiteral("panelHint"));
     themeHint->setWordWrap(true);
     m_content->addWidget(themeHint);
@@ -906,16 +1073,14 @@ void SettingsPanel::showGeneral(const QPoint& anchor, bool hardware, bool showIn
         });
         m_content->addWidget(openDefaults, 0, Qt::AlignRight);
     }
-
-    appendAbout();
-    positionPanel(anchor);
 }
 
 void SettingsPanel::updateColorButtons()
 {
     for (QPushButton* button : m_colorButtons) {
         const QString style = button->styleSheet();
-        const bool matches = style.contains(m_color.name(), Qt::CaseInsensitive);
+        const bool matches =
+            style.contains(m_state.subtitleColor.name(), Qt::CaseInsensitive);
         button->setChecked(matches);
     }
 }
@@ -923,17 +1088,74 @@ void SettingsPanel::updateColorButtons()
 void SettingsPanel::positionPanel(const QPoint& anchor)
 {
     adjustSize();
-    const QRect screenRect =
-        (QGuiApplication::screenAt(anchor) ? QGuiApplication::screenAt(anchor)
-                                           : QGuiApplication::primaryScreen())
-            ->availableGeometry();
-
-    int x = anchor.x() - width() / 2;
-    int y = anchor.y() - height() - 12;
-    x = std::max(screenRect.left() + 8, std::min(x, screenRect.right() - width() - 8));
-    if (y < screenRect.top() + 8)
-        y = anchor.y() + 12;
+    // 默认居中到 anchor 所在屏幕，而不是贴住鼠标点击位置。
+    const QScreen* screen = QGuiApplication::screenAt(anchor);
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const QRect screenRect = screen->availableGeometry();
+    const int x = screenRect.center().x() - width() / 2;
+    // 竖直方向默认偏上：标题栏靠近屏幕上方，面板不再压在画面正中。
+    constexpr int topGap = 72;   // 标题栏与屏幕上沿的距离
+    constexpr int margin = 8;    // 贴边时的最小留白
+    int y = screenRect.top() + topGap;
+    if (y + height() > screenRect.bottom() - margin) {
+        // 面板过高放不下时先贴住下沿，仍放不下才退回竖直居中。
+        y = screenRect.bottom() - height() - margin;
+        if (y < screenRect.top() + margin)
+            y = screenRect.center().y() - height() / 2;
+    }
     move(x, y);
     show();
     raise();
+}
+
+void SettingsPanel::keepPanelOnScreen()
+{
+    adjustSize();
+    const QScreen* screen = QGuiApplication::screenAt(geometry().center());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const QRect screenRect = screen->availableGeometry();
+    const QPoint current = pos();
+    const int x = std::max(screenRect.left() + 8,
+                           std::min(current.x(), screenRect.right() - width() - 8));
+    const int y = std::max(screenRect.top() + 8,
+                           std::min(current.y(), screenRect.bottom() - height() - 8));
+    move(x, y);
+}
+
+void SettingsPanel::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_dragging = true;
+        m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
+        if (m_dragHandle)
+            m_dragHandle->setCursor(Qt::ClosedHandCursor);
+        event->accept();
+        return;
+    }
+    QFrame::mousePressEvent(event);
+}
+
+void SettingsPanel::mouseMoveEvent(QMouseEvent* event)
+{
+    if (m_dragging && (event->buttons() & Qt::LeftButton)) {
+        move(event->globalPosition().toPoint() - m_dragOffset);
+        event->accept();
+        return;
+    }
+    QFrame::mouseMoveEvent(event);
+}
+
+void SettingsPanel::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (m_dragging && event->button() == Qt::LeftButton) {
+        m_dragging = false;
+        if (m_dragHandle)
+            m_dragHandle->setCursor(Qt::OpenHandCursor);
+        keepPanelOnScreen();
+        event->accept();
+        return;
+    }
+    QFrame::mouseReleaseEvent(event);
 }

@@ -89,6 +89,14 @@ public:
         clearLocked();
     }
 
+    // 调整队列上限（低内存模式用）。上限变小后已入队的包继续保留，
+    // 只是不再接收新的，直到消费掉。
+    void setMax(size_t maxCount)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_max = std::max<size_t>(1, maxCount);
+    }
+
     int serial() const { return m_serial.load(); }
     bool isAborted() const { return m_abort; }
     size_t size() const { return m_count.load(); }

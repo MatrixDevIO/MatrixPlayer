@@ -296,6 +296,7 @@ FileDialog::FileDialog(Mode mode, QWidget* parent)
 {
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
+    setAutoFillBackground(false);
     setModal(true);
     resize(900, 600);
 

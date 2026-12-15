@@ -64,7 +64,7 @@ private:
     void closeDevice();
     void decodeLoop();
     void drainFrames(int epoch);
-    void feedFrame(AVFrame* frame);
+    void feedFrame(AVFrame* frame, int epoch);
     bool ensureResampler(AVFrame* frame);
     void freeResampler();
     void rebuildStreamLocked();
@@ -96,6 +96,11 @@ private:
 
     // Clock state, protected by the SDL audio device lock.
     double m_lastFedPts = 0.0;
+
+    // seek 后要丢弃的音频截止点（媒体秒）。demuxer 会退到关键帧开始吐数据，
+    // 关键帧到目标之间的音频必须丢掉，否则时钟会被拽回关键帧处。
+    std::atomic<double> m_skipBefore{-1.0};
+    std::atomic<int> m_logFramesLeft{0};
 
     int m_serial = 0;
 

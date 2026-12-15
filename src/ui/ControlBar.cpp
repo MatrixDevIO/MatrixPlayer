@@ -137,6 +137,7 @@ ControlBar::ControlBar(QWidget* parent)
                                              | Qt::NoDropShadowWindowHint);
     volumePopup->setObjectName(QStringLiteral("volumePopup"));
     volumePopup->setAttribute(Qt::WA_TranslucentBackground, true);
+    volumePopup->setAutoFillBackground(false);
     volumePopup->setAttribute(Qt::WA_ShowWithoutActivating, true);
     volumePopup->setFocusPolicy(Qt::NoFocus);
     volumePopup->setFixedSize(96, 184);
@@ -223,7 +224,7 @@ ControlBar::ControlBar(QWidget* parent)
     m_downloadButton->setToolTip(QStringLiteral("下载视频 (Ctrl+D)"));
     m_settingsButton = new IconButton(IconButton::Icon::Settings, this);
     m_settingsButton->setIconSize(18);
-    m_settingsButton->setToolTip(QStringLiteral("画面调节"));
+    m_settingsButton->setToolTip(QStringLiteral("设置"));
     m_wallpaperButton = new IconButton(IconButton::Icon::Wallpaper, this);
     m_wallpaperButton->setIconSize(18);
     m_wallpaperButton->setCheckable(true);
@@ -232,6 +233,8 @@ ControlBar::ControlBar(QWidget* parent)
     m_loopButton->setIconSize(17);
     m_loopButton->setCheckable(true);
     m_loopButton->setToolTip(QStringLiteral("循环：列表循环"));
+    // 播放类型按钮已隐藏：底部工具栏不再展示循环模式切换入口。
+    m_loopButton->hide();
     m_playlistButton = new IconButton(IconButton::Icon::Playlist, this);
     m_playlistButton->setIconSize(18);
     m_playlistButton->setCheckable(true);
@@ -246,7 +249,6 @@ ControlBar::ControlBar(QWidget* parent)
     rightLayout->addWidget(m_downloadButton);
     rightLayout->addWidget(m_settingsButton);
     rightLayout->addWidget(m_wallpaperButton);
-    rightLayout->addWidget(m_loopButton);
     rightLayout->addWidget(m_playlistButton);
     rightLayout->addWidget(m_fullscreenButton);
 
@@ -264,6 +266,8 @@ ControlBar::ControlBar(QWidget* parent)
     });
     connect(m_seekSlider, &SeekSlider::seekRequested, this, &ControlBar::seekRequested);
     connect(m_seekSlider, &SeekSlider::scrubbing, this, &ControlBar::scrubbing);
+    connect(m_seekSlider, &SeekSlider::scrubStarted, this, &ControlBar::scrubStarted);
+    connect(m_seekSlider, &SeekSlider::scrubEnded, this, &ControlBar::scrubEnded);
     connect(m_speedButton, &QPushButton::clicked, this, &ControlBar::speedMenuRequested);
     connect(m_qualityButton, &QPushButton::clicked, this,
             &ControlBar::qualityMenuRequested);
@@ -329,14 +333,16 @@ void ControlBar::reflow()
     // 窗口变窄（尤其是展开播放列表后控制栏只剩半个窗口）时，
     // 按“越不常用越先隐藏”的顺序收起右侧按钮，保证剩下的按钮完整可见，
     // 而不是被三组总宽度挤出边界。
-    // 顺序即优先级：先收起“画面调节”，最后才动清晰度 / 倍速。
+    // 顺序即优先级：先收起“设置”，最后才动清晰度 / 倍速。
     const QList<QWidget*> hideOrder = {
         m_settingsButton, m_screenshotButton, m_downloadButton, m_wallpaperButton,
-        m_loopButton,     m_stopButton,       m_audioButton,     m_subtitleButton,
+        m_stopButton,     m_audioButton,     m_subtitleButton,
         m_qualityButton,  m_speedButton,
     };
 
     m_wallpaperButton->setVisible(m_wallpaperSupported && !m_musicMode);
+    // 迷你模式没有播放列表面板，入口一并隐藏；无边框模式同理，只留画面。
+    m_playlistButton->setVisible(!m_miniMode && !m_playlistButtonHidden);
     for (QWidget* widget : hideOrder) {
         if (widget == m_wallpaperButton)
             continue;
@@ -419,8 +425,12 @@ void ControlBar::setTime(qint64 positionMs, qint64 durationMs)
 {
     m_duration = durationMs;
     m_seekSlider->setRange(0, std::max<qint64>(0, durationMs));
-    m_seekSlider->setValue(positionMs);
-    m_currentTime->setText(FFmpegUtils::formatTime(positionMs));
+    // 拖动预览期间滑块与左侧时间都归鼠标位置所有，不能被实际播放位置覆盖，
+    // 否则滑块停在预览点、文字却在跟着播放跳，看起来就是「进度条不准」。
+    if (!m_seekSlider->isDragging()) {
+        m_seekSlider->setValue(positionMs);
+        m_currentTime->setText(FFmpegUtils::formatTime(positionMs));
+    }
     m_totalTime->setText(durationMs > 0 ? FFmpegUtils::formatTime(durationMs)
                                          : QStringLiteral("--:--"));
 }
@@ -538,6 +548,22 @@ void ControlBar::setMusicMode(bool music)
     if (m_musicMode == music)
         return;
     m_musicMode = music;
+    reflow();
+}
+
+void ControlBar::setMiniMode(bool mini)
+{
+    if (m_miniMode == mini)
+        return;
+    m_miniMode = mini;
+    reflow();
+}
+
+void ControlBar::setPlaylistButtonHidden(bool hidden)
+{
+    if (m_playlistButtonHidden == hidden)
+        return;
+    m_playlistButtonHidden = hidden;
     reflow();
 }
 

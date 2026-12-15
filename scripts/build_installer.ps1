@@ -9,7 +9,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $cmake = "D:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
 
 Write-Host "[1/4] Building player + collecting dist\MatrixPlayer ..."
-& $cmake --build "$root\build" --target deploy
+& $cmake --build "$root\build" --config Release --target deploy
 if ($LASTEXITCODE -ne 0) { throw "player build failed" }
 
 $setupSrc = Join-Path $root "installer\setupui"
@@ -19,7 +19,7 @@ Write-Host "[2/4] Building self-drawn setup UI ..."
 & $cmake -S $setupSrc -B $setupBuild -G Ninja -DCMAKE_BUILD_TYPE=Release `
     "-DCMAKE_MAKE_PROGRAM=$Ninja" "-DCMAKE_PREFIX_PATH=$QtDir"
 if ($LASTEXITCODE -ne 0) { throw "setupui configure failed" }
-& $cmake --build $setupBuild
+& $cmake --build $setupBuild --config Release
 if ($LASTEXITCODE -ne 0) { throw "setupui build failed" }
 
 Write-Host "[3/4] Deploying Qt runtime for setup UI ..."
@@ -37,4 +37,4 @@ try {
     Pop-Location
 }
 
-Write-Host "Done: $root\dist\MatrixPlayer-Setup-1.0.6.exe"
+Write-Host "Done: $root\dist\MatrixPlayer-Setup-1.0.9.exe"

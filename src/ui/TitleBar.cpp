@@ -67,6 +67,10 @@ TitleBar::TitleBar(QWidget* parent)
     layout->addWidget(m_titleLabel, 2);
     layout->addStretch(1);
 
+    m_miniButton = new IconButton(IconButton::Icon::Mini, this);
+    m_miniButton->setIconSize(13);
+    m_miniButton->setCheckable(true);
+    m_miniButton->setToolTip(QStringLiteral("无边框模式 (Ctrl+Shift+M)"));
     m_minimizeButton = new IconButton(IconButton::Icon::Minimize, this);
     m_minimizeButton->setIconSize(14);
     m_minimizeButton->setToolTip(QStringLiteral("最小化"));
@@ -77,10 +81,12 @@ TitleBar::TitleBar(QWidget* parent)
     m_closeButton->setIconSize(13);
     m_closeButton->setToolTip(QStringLiteral("关闭"));
 
+    layout->addWidget(m_miniButton);
     layout->addWidget(m_minimizeButton);
     layout->addWidget(m_maximizeButton);
     layout->addWidget(m_closeButton);
 
+    connect(m_miniButton, &QAbstractButton::clicked, this, &TitleBar::miniClicked);
     connect(m_minimizeButton, &QAbstractButton::clicked, this, &TitleBar::minimizeClicked);
     connect(m_maximizeButton, &QAbstractButton::clicked, this, &TitleBar::maximizeToggle);
     connect(m_closeButton, &QAbstractButton::clicked, this, &TitleBar::closeClicked);
@@ -97,6 +103,14 @@ void TitleBar::setMaximized(bool maximized)
     m_maximizeButton->setIconType(maximized ? IconButton::Icon::Restore
                                             : IconButton::Icon::Maximize);
     m_maximizeButton->setToolTip(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
+}
+
+void TitleBar::setMiniMode(bool mini)
+{
+    m_miniMode = mini;
+    m_miniButton->setChecked(mini);
+    m_miniButton->setToolTip(mini ? QStringLiteral("退出无边框模式 (Ctrl+Shift+M)")
+                                  : QStringLiteral("无边框模式 (Ctrl+Shift+M)"));
 }
 
 void TitleBar::updateElidedTitle()
@@ -119,9 +133,17 @@ void TitleBar::paintEvent(QPaintEvent* event)
     Q_UNUSED(event);
     QPainter painter(this);
     QLinearGradient gradient(0, 0, 0, height());
-    gradient.setColorAt(0.0, QColor(5, 6, 10, 205));
-    gradient.setColorAt(0.72, QColor(5, 6, 10, 110));
-    gradient.setColorAt(1.0, QColor(5, 6, 10, 0));
+    if (m_miniMode) {
+        // 迷你模式标题栏是浮在画面上的半透明层：更淡更透明，
+        // 让视频透出来，logo 与窗口按钮仍清晰可见。
+        gradient.setColorAt(0.0, QColor(5, 6, 10, 90));
+        gradient.setColorAt(0.7, QColor(5, 6, 10, 34));
+        gradient.setColorAt(1.0, QColor(5, 6, 10, 0));
+    } else {
+        gradient.setColorAt(0.0, QColor(5, 6, 10, 205));
+        gradient.setColorAt(0.72, QColor(5, 6, 10, 110));
+        gradient.setColorAt(1.0, QColor(5, 6, 10, 0));
+    }
     painter.fillRect(rect(), gradient);
 }
 

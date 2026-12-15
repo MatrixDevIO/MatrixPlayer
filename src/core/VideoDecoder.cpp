@@ -39,7 +39,8 @@ VideoDecoder::~VideoDecoder()
 
 bool VideoDecoder::start(AVCodecParameters* parameters, AVRational timeBase,
                          PacketQueue* packetQueue, VideoFrameQueue* frameQueue,
-                         double fallbackFps, bool hardware, std::string* error)
+                         double fallbackFps, bool hardware, int maxThreads,
+                         int maxDimension, std::string* error)
 {
     stop();
 
@@ -47,12 +48,14 @@ bool VideoDecoder::start(AVCodecParameters* parameters, AVRational timeBase,
     m_frames = frameQueue;
     m_tb = timeBase;
     m_fallbackFps = fallbackFps > 1.0 && fallbackFps < 240.0 ? fallbackFps : 30.0;
+    m_maxThreads = maxThreads;
+    m_maxDimension = maxDimension;
     m_lastPts = 0.0;
     m_serial = m_queue ? m_queue->serial() : 0;
     m_errorCount = 0;
     m_eos.store(false);
 
-    if (!m_decoder.open(parameters, timeBase, hardware, error))
+    if (!m_decoder.open(parameters, timeBase, hardware, maxThreads, error))
         return false;
 
     m_running.store(true);
@@ -202,13 +205,24 @@ void VideoDecoder::processFrame(AVFrame* frame)
         return;
     }
 
-    resetScaler(width, height, srcFormat);
+    // 低内存模式：把输出帧缩到长边不超过上限，4K 的全尺寸 RGBA（33MB/帧）
+    // 变成 1080p 的 8.3MB/帧，队列里几帧帧缓冲的差距就是上百 MB。
+    int outWidth = width;
+    int outHeight = height;
+    if (m_maxDimension > 0 && (width > m_maxDimension || height > m_maxDimension)) {
+        const double scale = static_cast<double>(m_maxDimension) /
+                             static_cast<double>(std::max(width, height));
+        outWidth = std::max(2, static_cast<int>(std::lround(width * scale)) & ~1);
+        outHeight = std::max(2, static_cast<int>(std::lround(height * scale)) & ~1);
+    }
+
+    resetScaler(width, height, srcFormat, outWidth, outHeight);
     if (!m_sws) {
         av_frame_free(&swFrame);
         return;
     }
 
-    QImage image(width, height, QImage::Format_RGBA8888);
+    QImage image(outWidth, outHeight, QImage::Format_RGBA8888);
     if (image.isNull()) {
         av_frame_free(&swFrame);
         return;
@@ -262,17 +276,21 @@ void VideoDecoder::processFrame(AVFrame* frame)
     av_frame_free(&swFrame);
 }
 
-void VideoDecoder::resetScaler(int width, int height, AVPixelFormat format)
+void VideoDecoder::resetScaler(int width, int height, AVPixelFormat format,
+                              int outWidth, int outHeight)
 {
-    if (m_sws && m_swsWidth == width && m_swsHeight == height && m_swsFormat == format)
+    if (m_sws && m_swsWidth == width && m_swsHeight == height && m_swsFormat == format &&
+        m_swsOutWidth == outWidth && m_swsOutHeight == outHeight)
         return;
 
     freeScaler();
-    m_sws = sws_getContext(width, height, format, width, height, AV_PIX_FMT_RGBA,
+    m_sws = sws_getContext(width, height, format, outWidth, outHeight, AV_PIX_FMT_RGBA,
                            SWS_BILINEAR, nullptr, nullptr, nullptr);
     m_swsWidth = width;
     m_swsHeight = height;
     m_swsFormat = format;
+    m_swsOutWidth = outWidth;
+    m_swsOutHeight = outHeight;
 }
 
 void VideoDecoder::freeScaler()
@@ -284,4 +302,6 @@ void VideoDecoder::freeScaler()
     m_swsWidth = 0;
     m_swsHeight = 0;
     m_swsFormat = AV_PIX_FMT_NONE;
+    m_swsOutWidth = 0;
+    m_swsOutHeight = 0;
 }

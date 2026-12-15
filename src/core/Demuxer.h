@@ -85,6 +85,10 @@ public:
     void setVideoEnabled(bool enabled);
     void setAudioEnabled(bool enabled);
 
+    // 低内存模式：收窄视频包队列上限，减少解封装侧缓存。
+    void setVideoQueueLimit(size_t packets);
+    size_t videoQueueLimit() const { return m_videoQueueLimit; }
+
     const QString& path() const { return m_path; }
 
 private:
@@ -97,6 +101,7 @@ private:
 
     std::unique_ptr<PacketQueue> m_videoQueue;
     std::unique_ptr<PacketQueue> m_audioQueue;
+    size_t m_videoQueueLimit = 384;
 
     int m_videoIndex = -1;
     std::atomic<int> m_audioIndex{-1};

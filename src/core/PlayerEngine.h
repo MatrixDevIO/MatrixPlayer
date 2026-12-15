@@ -71,6 +71,12 @@ public:
 
     void setHardwareDecoding(bool enabled);
     bool hardwareDecoding() const { return m_hwEnabled; }
+
+    // 低内存模式：限制解码输出分辨率、收窄帧队列与视频包队列、减少解码线程。
+    // 4K 全尺寸 RGBA 帧每帧 33MB，4K 视频在默认模式下稳态要 600MB 以上，
+    // 低内存模式能把这一部分压到十分之一。
+    void setLowMemoryMode(bool enabled);
+    bool lowMemoryMode() const { return m_lowMemoryMode; }
     bool isHardwareDecodingActive() const { return m_videoDecoder.isHardware(); }
 
     void setPictureParams(int brightness, int contrast, int saturation);
@@ -138,6 +144,7 @@ private:
     int m_volume = 100;
     bool m_muted = false;
     bool m_hwEnabled = true;
+    bool m_lowMemoryMode = false;
 
     int m_brightness = 0;
     int m_contrast = 0;
@@ -146,6 +153,9 @@ private:
     QImage m_lastFrame;
     double m_lastAspect = 16.0 / 9.0;
     double m_lastPresentedPts = 0.0;
+    // seek 后从关键帧解码，目标位置之前解出的帧只作参考、不呈现；
+    // < 0 表示没有限制。
+    double m_presentFromSeconds = -1.0;
 
     bool m_audioDrainedHandled = false;
     bool m_finishedEmitted = false;

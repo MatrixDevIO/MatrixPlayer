@@ -34,6 +34,7 @@ public:
         Minimize,
         Maximize,
         Restore,
+        Mini,
         LoopAll,
         LoopOne,
         ChevronLeft,

@@ -14,8 +14,9 @@ public:
     Decoder();
     ~Decoder();
 
+    // maxThreads <= 0 表示按分辨率自动决定（见 chooseDecoderThreads）。
     bool open(AVCodecParameters* parameters, AVRational timeBase, bool hwPreferred,
-              std::string* error);
+              int maxThreads, std::string* error);
     bool reopenSoftware(std::string* error);
     void close();
 
@@ -37,7 +38,7 @@ public:
     void flush();
 
 private:
-    bool openInternal(bool hardware, std::string* error);
+    bool openInternal(bool hardware, int maxThreads, std::string* error);
     bool initHardware(std::string* error);
     void closeContext();
 

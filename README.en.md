@@ -51,6 +51,8 @@ A cross-platform local video player built with **Qt 6 QWidget + FFmpeg + SDL2 + 
 - Brightness, contrast and saturation adjustments (applied live in the OpenGL fragment shader)
 - Hardware decoding preferred (Windows D3D11VA / DXVA2, macOS VideoToolbox, Linux VAAPI), automatic software fallback
 - Frameless window: drag by title bar / top empty area / video area; resize from all edges and corners; maximize remembers and restores the exact geometry
+- Low-memory mode: a single switch under Settings → Playback, off by default; when enabled, decode output is capped at 1080p and the frame queue, video packet queue and decoder thread count are reduced, roughly halving private memory for 4K playback
+- Borderless mode (formerly mini mode): `Ctrl+Shift+M` / `Ctrl+Shift+I`, the title-bar button, the context menu or the settings panel hides the title bar and playlist so the picture fills the window; exit via the floating top-right button or `Esc`, with state persisted in `ui/immersive`
 - Overlay control bar: video fills the whole area behind a transparent floating toolbar that fades out while playing and reappears on mouse movement; the play/pause button has no background, only a white icon with a faint circular hover highlight
 - Brand intro animation: disabled by default, can be enabled in settings and is still skippable when enabled
 - Windows live wallpaper (Progman / WorkerW), exit via tray or `Ctrl+Alt+W`
@@ -379,12 +381,12 @@ The installer consists of `installer/MatrixPlayer.nsi` and the custom Qt install
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ```
 
-The script builds and deploys `dist\MatrixPlayer`, builds the custom installer UI with windeployqt, then produces `dist\MatrixPlayer-Setup-1.0.6.exe` with NSIS.
+The script builds and deploys `dist\MatrixPlayer`, builds the custom installer UI with windeployqt, then produces `dist\MatrixPlayer-Setup-1.0.9.exe` with NSIS.
 
 - The whole UI is custom-painted: dark panel, rounded corners, custom title bar and buttons. It is a single page with the brand logo, a short product intro, an auto-rotating feature showcase, the install-directory selector and a centered "Install now" button. A "Cancel install" button appears pinned to the bottom of the window while installing; on success the page shows a success icon with "Installation complete" and a "Launch now" checkbox (checked by default), and "Done" launches the player or just closes the window depending on the checkbox.
 - Default target is `$PROGRAMFILES64\MatrixPlayer`; without admin rights it falls back to `$LOCALAPPDATA\MatrixPlayer`, while an explicit `/D=` target is respected.
 - Creates desktop and start-menu shortcuts and ships an uninstaller.
-- Silent install is supported: `MatrixPlayer-Setup-1.0.6.exe /S` (optionally `/D=target`).
+- Silent install is supported: `MatrixPlayer-Setup-1.0.9.exe /S` (optionally `/D=target`).
 
 ## Packaging notes
 

@@ -73,6 +73,15 @@
 #include <QSystemTrayIcon>
 #include <QThreadPool>
 #include <QTimer>
+
+static void mwSeekLog(const QString& message)
+{
+    QFile f(QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+                .filePath(QStringLiteral("mp_seek.log")));
+    if (f.open(QIODevice::Append | QIODevice::Text))
+        f.write((QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz "))
+                 + message + QLatin1Char('\n')).toUtf8());
+}
 #include <QUrl>
 #include <QUrlQuery>
 #include <QVariantAnimation>
@@ -915,6 +924,16 @@ void MainWindow::buildUi()
         setPlaylistCollapsed(!m_playlistCollapsed, true);
     });
 
+    // 纯沉浸式无边框模式的退出按钮：标题栏隐藏后浮在画面右上角，点击回到普通窗口。
+    m_immersiveExitButton = new IconButton(IconButton::Icon::Restore, m_body);
+    m_immersiveExitButton->setIconSize(13);
+    m_immersiveExitButton->setFixedSize(28, 28);
+    m_immersiveExitButton->setFlatBackground(true);
+    m_immersiveExitButton->setToolTip(QStringLiteral("退出无边框模式 (Ctrl+Shift+M / Esc)"));
+    m_immersiveExitButton->setVisible(false);
+    connect(m_immersiveExitButton, &QAbstractButton::clicked, this,
+            [this] { setImmersiveMode(false); });
+
     m_playlistPanel->setVisible(true);
     m_controlBar->setVolume(m_engine.volume(), m_engine.isMuted());
     m_controlBar->setSpeed(m_engine.speed());
@@ -930,6 +949,7 @@ void MainWindow::buildUi()
 
     connect(m_titleBar, &TitleBar::minimizeClicked, this, &QWidget::showMinimized);
     connect(m_titleBar, &TitleBar::maximizeToggle, this, &MainWindow::toggleMaximized);
+    connect(m_titleBar, &TitleBar::miniClicked, this, &MainWindow::toggleImmersiveMode);
     connect(m_titleBar, &TitleBar::closeClicked, this, &QWidget::close);
     connect(m_emptyState, &EmptyState::openClicked, this, &MainWindow::openFileDialog);
     connect(m_video, &VideoRender::doubleClicked, this,
@@ -940,6 +960,8 @@ void MainWindow::buildUi()
     connect(m_controlBar, &ControlBar::nextClicked, this, &MainWindow::playNext);
     connect(m_controlBar, &ControlBar::stopClicked, this, &MainWindow::stopPlayback);
     connect(m_controlBar, &ControlBar::seekRequested, this, [this](qint64 position) {
+        mwSeekLog(QStringLiteral("seekRequested pos=%1 scrubFlagBefore=%2")
+                      .arg(position).arg(m_scrubbing));
         m_scrubbing = false;
         if (m_streamingPlayback) {
             // 边下边播的管道容器没有索引，不能随机 seek。缓冲完成后换成本地文件
@@ -957,14 +979,30 @@ void MainWindow::buildUi()
             return;
         }
         m_pendingStreamSeekMs = -1;
+        mwSeekLog(QStringLiteral("engine.seek pos=%1").arg(position));
         m_engine.seek(position);
         showControls();
     });
     connect(m_controlBar, &ControlBar::scrubbing, this, [this](qint64 position) {
+        mwSeekLog(QStringLiteral("scrubbing pos=%1").arg(position));
         m_scrubbing = true;
         m_scrubPosition = position;
+        // 左侧时间跟着鼠标走，与滑块、悬停气泡一致；否则拖动时文字仍显示
+        // 实际播放位置，看起来就是「拖过去的时间不准」。
+        m_controlBar->setScrubTime(position);
         m_subtitleOverlay->setTime(position / 1000.0);
         restartHideTimer();
+    });
+    connect(m_controlBar, &ControlBar::scrubStarted, this, [this] {
+        m_scrubbing = true;
+        m_scrubPosition = m_engine.positionMs();
+        mwSeekLog(QStringLiteral("scrubStarted pos=%1").arg(m_scrubPosition));
+    });
+    connect(m_controlBar, &ControlBar::scrubEnded, this, [this] {
+        // 拖动异常中断（失焦、切换窗口、seekable 变化）时兜底复位，
+        // 避免 m_scrubbing 残留让进度条再也不跟随播放位置。
+        m_scrubbing = false;
+        mwSeekLog(QStringLiteral("scrubEnded"));
     });
     connect(m_controlBar, &ControlBar::volumeChanged, &m_engine, &PlayerEngine::setVolume);
     connect(m_controlBar, &ControlBar::muteToggled, this,
@@ -1079,12 +1117,27 @@ void MainWindow::buildUi()
     connect(m_settingsPanel, &SettingsPanel::themeSelected, this, [this](const QString& id) {
         setUiTheme(id, true);
     });
+    connect(m_settingsPanel, &SettingsPanel::customThemeSelected, this, [this](const QColor& color) {
+        QSettings().setValue(QStringLiteral("ui/customAccent"), color.name());
+        setUiTheme(QStringLiteral("custom"), true);
+    });
     connect(m_settingsPanel, &SettingsPanel::hardwareChanged, this, [this](bool enabled) {
         m_engine.setHardwareDecoding(enabled);
         QSettings().setValue(QStringLiteral("video/hardware"), enabled);
         showToast(enabled ? QStringLiteral("已启用硬件解码")
                           : QStringLiteral("已切换为软件解码"));
     });
+    connect(m_settingsPanel, &SettingsPanel::lowMemoryChanged, this, [this](bool enabled) {
+        m_engine.setLowMemoryMode(enabled);
+        QSettings().setValue(QStringLiteral("video/lowMemory"), enabled);
+        showToast(enabled ? QStringLiteral("已启用低内存模式")
+                          : QStringLiteral("已关闭低内存模式"));
+    });
+    // 原「迷你模式」入口统一改为无边框模式（隐藏标题栏与播放列表，只留画面）。
+    connect(m_settingsPanel, &SettingsPanel::borderlessModeChanged, this,
+            &MainWindow::setImmersiveMode);
+    connect(m_settingsPanel, &SettingsPanel::windowOpacityChanged, this,
+            &MainWindow::applyWindowOpacity);
     connect(m_settingsPanel, &SettingsPanel::subtitleAppearanceChanged, this,
             [this](double scale, const QColor& color, bool overrideColor, int position,
                    double offset) {
@@ -1135,10 +1188,13 @@ void MainWindow::connectEngine()
         }
     });
     connect(&m_engine, &PlayerEngine::positionChanged, this, [this](qint64 position) {
-        if (m_scrubbing) {
-            m_controlBar->setScrubTime(position);
-            return;
-        }
+        static qint64 lastLogged = -1;
+        if (lastLogged >= 0 && qAbs(position - lastLogged) > 1500)
+            mwSeekLog(QStringLiteral("positionChanged jump %1 -> %2 scrubbing=%3")
+                          .arg(lastLogged).arg(position).arg(m_scrubbing));
+        lastLogged = position;
+        if (m_scrubbing)
+            return; // 预览期间保留鼠标位置的时间文字，不用实际播放位置覆盖
         m_controlBar->setTime(position, m_engine.durationMs());
     });
     connect(&m_engine, &PlayerEngine::durationChanged, this, [this](qint64 duration) {
@@ -1220,6 +1276,10 @@ void MainWindow::createShortcuts()
     addShortcut(QKeySequence(Qt::Key_Escape), [this] {
         if (isFullscreenState())
             setFullscreen(false);
+        else if (m_immersiveMode)
+            setImmersiveMode(false);
+        else if (m_miniMode)
+            setMiniMode(false);
     });
     addShortcut(QKeySequence::Open, [this] { openFileDialog(); });
     addShortcut(QKeySequence(QStringLiteral("Ctrl+L")), [this] { togglePlaylist(); });
@@ -1227,6 +1287,9 @@ void MainWindow::createShortcuts()
     addShortcut(QKeySequence(QStringLiteral("Ctrl+V")), [this] { pasteClipboardUrl(); });
     addShortcut(QKeySequence(QStringLiteral("Ctrl+U")), [this] { openUrlDialog(); });
     addShortcut(QKeySequence(QStringLiteral("Ctrl+M")), [this] { openMagnetDialog(); });
+    addShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+M")), [this] { toggleImmersiveMode(); });
+    // 无边框模式的备用快捷键，与 Ctrl+Shift+M 等价。
+    addShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+I")), [this] { toggleImmersiveMode(); });
     addShortcut(QKeySequence(Qt::Key_PageDown), [this] { playNext(); });
     addShortcut(QKeySequence(Qt::Key_PageUp), [this] { playPrevious(); });
     addShortcut(QKeySequence(Qt::Key_N), [this] { playNext(); });
@@ -1253,10 +1316,15 @@ void MainWindow::restoreSettings()
     m_engine.setSpeed(settings.value(QStringLiteral("audio/speed"), 1.0).toDouble());
     m_engine.setHardwareDecoding(
         settings.value(QStringLiteral("video/hardware"), true).toBool());
+    m_engine.setLowMemoryMode(
+        settings.value(QStringLiteral("video/lowMemory"), false).toBool());
     m_showIntro = settings.value(QStringLiteral("ui/showIntro"), false).toBool();
     setUiTheme(settings.value(QStringLiteral("ui/accentTheme"), QStringLiteral("violet"))
                    .toString(),
                false);
+    // 主窗口不透明度：缺失或越界时按 100% 处理。
+    applyWindowOpacity(
+        qBound(30, settings.value(QStringLiteral("ui/opacity"), 100).toInt(), 100));
     m_engine.setPictureParams(settings.value(QStringLiteral("video/brightness"), 0).toInt(),
                               settings.value(QStringLiteral("video/contrast"), 0).toInt(),
                               settings.value(QStringLiteral("video/saturation"), 0).toInt());
@@ -1350,6 +1418,24 @@ void MainWindow::restoreSettings()
     }
 
     m_titleBar->setMaximized(m_windowState == WindowState::Maximized || isMaximized());
+
+    // 开机恢复纯沉浸式无边框模式：隐藏标题栏与播放列表的形态在首次显示前就位。
+    if (settings.value(QStringLiteral("ui/immersive"), false).toBool()
+        && !isFullscreenState()) {
+        m_immersiveMode = true;
+        m_playlistVisibleBeforeImmersive = m_playlistVisible;
+        m_rootLayout->removeWidget(m_titleBar);
+        m_titleBar->setParent(m_body);
+        m_titleBar->hide();
+        m_playlistVisible = false;
+        m_playlistPanel->hide();
+        m_playlistHandle->setVisible(false);
+        m_controlBar->setPlaylistButtonHidden(true);
+        if (m_immersiveExitButton) {
+            m_immersiveExitButton->show();
+            m_immersiveExitButton->raise();
+        }
+    }
     showControls();
 }
 
@@ -1360,6 +1446,7 @@ void MainWindow::saveSettings()
     settings.setValue(QStringLiteral("audio/muted"), m_engine.isMuted());
     settings.setValue(QStringLiteral("audio/speed"), m_engine.speed());
     settings.setValue(QStringLiteral("video/hardware"), m_engine.hardwareDecoding());
+    settings.setValue(QStringLiteral("video/lowMemory"), m_engine.lowMemoryMode());
     settings.setValue(QStringLiteral("video/brightness"), m_engine.brightness());
     settings.setValue(QStringLiteral("video/contrast"), m_engine.contrast());
     settings.setValue(QStringLiteral("video/saturation"), m_engine.saturation());
@@ -1372,10 +1459,19 @@ void MainWindow::saveSettings()
         titles.insert(it.key(), it.value());
     settings.setValue(QStringLiteral("playlist/titles"), titles);
     settings.setValue(QStringLiteral("video/quality"), m_videoQuality);
-    settings.setValue(QStringLiteral("ui/playlistVisible"), m_playlistVisible);
-    settings.setValue(QStringLiteral("ui/geometry"), saveGeometry());
+    // 迷你 / 沉浸式无边框期间隐藏的是展示状态，不污染用户偏好。
+    const bool playlistVisibleToSave =
+        m_miniMode ? m_playlistVisibleBeforeMini
+        : m_immersiveMode ? m_playlistVisibleBeforeImmersive : m_playlistVisible;
+    settings.setValue(QStringLiteral("ui/playlistVisible"), playlistVisibleToSave);
+    // 迷你模式下记录的是进入前的普通窗口几何，避免下次启动以小窗尺寸启动。
+    settings.setValue(QStringLiteral("ui/geometry"),
+                      m_miniMode && !m_geometryBeforeMini.isEmpty() ? m_geometryBeforeMini
+                                                                    : saveGeometry());
+    settings.setValue(QStringLiteral("ui/opacity"), qRound(windowOpacity() * 100.0));
     settings.setValue(QStringLiteral("ui/maximized"),
                       m_windowState == WindowState::Maximized || isMaximized());
+    settings.setValue(QStringLiteral("ui/immersive"), m_immersiveMode);
     settings.setValue(QStringLiteral("subtitle/fontScale"), m_subtitleOverlay->fontScale());
     settings.setValue(QStringLiteral("subtitle/color"),
                       m_subtitleOverlay->textColor().name());
@@ -2398,6 +2494,7 @@ void MainWindow::showUrlPreview(const QString& title, const QString& notice, con
         cookies->setObjectName(QStringLiteral("secondary"));
         cookies->setCursor(Qt::PointingHandCursor);
         auto* menu = new QMenu(cookies);
+        Theme::prepareMenu(*menu);
         if (youTubeSite) {
             const QStringList browsers = UrlResolver::detectedCookieBrowsers();
             for (const QString& browser : browsers) {
@@ -2469,7 +2566,7 @@ void MainWindow::showShortcutHelp()
     dialog.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     dialog.setAttribute(Qt::WA_TranslucentBackground, false);
     dialog.setAttribute(Qt::WA_OpaquePaintEvent, true);
-    dialog.setFixedSize(560, 552);
+    dialog.setFixedSize(560, 576);
     dialog.setStyleSheet(QStringLiteral(
         "QDialog { background: %3; border: 1px solid #2C3242; }"
         "QLabel { color: #C9D0E0; }"
@@ -2506,7 +2603,7 @@ void MainWindow::showShortcutHelp()
         "<tr><td class='key'>↑ / ↓</td><td>音量 +5 / -5</td></tr>"
         "<tr><td class='key'>M</td><td>静音开关</td></tr>"
         "<tr><td class='key'>F / 双击视频</td><td>进入 / 退出全屏</td></tr>"
-        "<tr><td class='key'>Esc</td><td>退出全屏</td></tr>"
+        "<tr><td class='key'>Esc</td><td>退出全屏 / 无边框模式</td></tr>"
         "<tr><td class='key'>Ctrl + O</td><td>打开文件</td></tr>"
         "<tr><td class='key'>Ctrl + U</td><td>打开网络链接</td></tr>"
         "<tr><td class='key'>Ctrl + V</td><td>粘贴链接并播放</td></tr>"
@@ -2518,6 +2615,7 @@ void MainWindow::showShortcutHelp()
         "<tr><td class='key'>[ / ]</td><td>减速 / 加速</td></tr>"
         "<tr><td class='key'>Ctrl + 0</td><td>恢复 1.0x</td></tr>"
         "<tr><td class='key'>Ctrl + L</td><td>显示 / 隐藏播放列表</td></tr>"
+        "<tr><td class='key'>Ctrl + Shift + M</td><td>无边框模式（Ctrl + Shift + I 同效）</td></tr>"
         "<tr><td class='key'>Ctrl + Shift + W</td><td>动态壁纸模式</td></tr>"
         "<tr><td class='key'>Ctrl + Alt + W</td><td>全局退出 / 进入壁纸</td></tr>"
         "<tr><td class='key'>Delete</td><td>停止播放</td></tr>"
@@ -3243,6 +3341,182 @@ void MainWindow::toggleWallpaperMode()
         enterWallpaperMode();
 }
 
+void MainWindow::toggleMiniMode()
+{
+    setMiniMode(!m_miniMode);
+}
+
+void MainWindow::setMiniMode(bool mini)
+{
+    if (mini == m_miniMode)
+        return;
+    // 壁纸模式下主窗口本身是隐藏的，没有可收起的窗口形态。
+    if (m_wallpaperMode)
+        return;
+
+    if (mini) {
+        if (isFullscreenState())
+            setFullscreen(false);
+        // 从沉浸式无边框切到迷你模式：先把标题栏放回正常位置再收起窗口。
+        if (m_immersiveMode)
+            setImmersiveMode(false);
+        // 迷你窗永远以普通窗口形态存在，先从最大化还原。
+        if (isZoomedState()) {
+            m_windowTransition = true;
+            showNormal();
+            m_windowTransition = false;
+            applyWindowState(WindowState::Normal);
+        }
+        if (m_settingsPanel)
+            m_settingsPanel->hide();
+        rememberNormalGeometry();
+        m_geometryBeforeMini = saveGeometry();
+        m_playlistVisibleBeforeMini = m_playlistVisible;
+        m_miniMode = true;
+        m_playlistVisible = false;
+
+        setMinimumSize(560, 360);
+        // 窗口缩成 840x500：16:9 画面 + 顶部的标题栏（品牌 logo 与窗口按钮）
+        // 和底部悬浮控制栏都能完整显示，不会把 logo / 按钮挤掉。
+        QRect target(geometry().topLeft(), QSize(840, 500));
+        if (QScreen* targetScreen = screen() ? screen() : QGuiApplication::primaryScreen()) {
+            const QRect available = targetScreen->availableGeometry();
+            target.setWidth(qMin(target.width(), available.width()));
+            target.setHeight(qMin(target.height(), available.height()));
+            target.moveLeft(qBound(available.left(), target.left(),
+                                   available.right() - target.width() + 1));
+            target.moveTop(qBound(available.top(), target.top(),
+                                  available.bottom() - target.height() + 1));
+        }
+        m_windowTransition = true;
+        setGeometry(target);
+        m_windowTransition = false;
+
+        m_controlBar->setMiniMode(true);
+        m_controlBar->setPlaylistVisible(false);
+        m_titleBar->setMiniMode(true);
+        // 迷你模式把标题栏改为悬浮透明层浮在画面上方：品牌 logo 与窗口按钮
+        // 保持可见，背景是半透明渐变不遮挡画面；用 Ctrl+Shift+M 或 Esc 退出。
+        m_rootLayout->removeWidget(m_titleBar);
+        m_titleBar->setParent(m_body);
+        m_titleBar->show();
+        m_playlistPanel->hide();
+        m_playlistHandle->setVisible(false);
+        positionOverlays();
+        showControls();
+        restartHideTimer();
+        showToast(QStringLiteral("已进入迷你模式，按 Ctrl+Shift+M 可切换回普通窗口"));
+    } else {
+        m_miniMode = false;
+        setMinimumSize(880, 560);
+        m_titleBar->setMiniMode(false);
+        m_controlBar->setMiniMode(false);
+        // 退出 mini：标题栏从悬浮层放回根布局，恢复普通窗口形态。
+        m_rootLayout->insertWidget(0, m_titleBar);
+        m_titleBar->show();
+
+        m_windowTransition = true;
+        if (!m_geometryBeforeMini.isEmpty())
+            restoreGeometry(m_geometryBeforeMini);
+        m_windowTransition = false;
+        m_geometryBeforeMini.clear();
+
+        m_playlistVisible = m_playlistVisibleBeforeMini;
+        m_playlistPanel->setVisible(m_playlistVisible && !m_playlistCollapsed);
+        m_controlBar->setPlaylistVisible(m_playlistVisible);
+        positionOverlays();
+        updatePlaylistHandle();
+        showControls();
+        showToast(QStringLiteral("已退出迷你模式"));
+    }
+}
+
+void MainWindow::toggleImmersiveMode()
+{
+    setImmersiveMode(!m_immersiveMode);
+}
+
+void MainWindow::setImmersiveMode(bool immersive)
+{
+    if (immersive == m_immersiveMode)
+        return;
+    // 壁纸模式下主窗口本身是隐藏的，没有可切换的窗口形态。
+    if (m_wallpaperMode)
+        return;
+
+    if (immersive) {
+        // 沉浸式无边框只适用于普通窗口形态，先退出全屏与迷你模式。
+        if (isFullscreenState())
+            setFullscreen(false);
+        if (m_miniMode)
+            setMiniMode(false);
+        if (m_settingsPanel)
+            m_settingsPanel->hide();
+
+        // 无边框模式不放大窗口：原来是最大化的先还原成普通窗口，
+        // 之后只收起标题栏与播放列表，尺寸保持进入前不变。
+        if (isZoomedState()) {
+            m_windowTransition = true;
+            showNormal();
+            m_windowTransition = false;
+            applyWindowState(WindowState::Normal);
+        }
+
+        rememberNormalGeometry();
+        m_geometryBeforeImmersive = saveGeometry();
+        m_immersiveMode = true;
+        m_playlistVisibleBeforeImmersive = m_playlistVisible;
+
+        // 标题栏改为视频区内的悬浮层并隐藏，画面独占窗口。
+        m_rootLayout->removeWidget(m_titleBar);
+        m_titleBar->setParent(m_body);
+        m_titleBar->hide();
+        m_playlistVisible = false;
+        m_playlistPanel->hide();
+        m_playlistHandle->setVisible(false);
+        // 无边框模式只留画面：控制栏的播放列表入口一并隐藏。
+        m_controlBar->setPlaylistButtonHidden(true);
+        m_immersiveExitButton->show();
+        m_immersiveExitButton->raise();
+
+        positionOverlays();
+        showControls();
+        restartHideTimer();
+        setCursor(Qt::BlankCursor);
+        showToast(QStringLiteral("已进入无边框模式，按 Ctrl+Shift+M 或 Esc 退出"));
+    } else {
+        m_immersiveMode = false;
+        m_immersiveExitButton->hide();
+
+        // 恢复进入沉浸式前的窗口几何。
+        m_windowTransition = true;
+        if (!m_geometryBeforeImmersive.isEmpty())
+            restoreGeometry(m_geometryBeforeImmersive);
+        m_windowTransition = false;
+        m_geometryBeforeImmersive.clear();
+
+        m_rootLayout->insertWidget(0, m_titleBar);
+        m_titleBar->show();
+        m_playlistVisible = m_playlistVisibleBeforeImmersive;
+        m_playlistPanel->setVisible(m_playlistVisible && !m_playlistCollapsed);
+        m_controlBar->setPlaylistVisible(m_playlistVisible);
+        m_controlBar->setPlaylistButtonHidden(false);
+        updatePlaylistHandle();
+        unsetCursor();
+        positionOverlays();
+        showControls();
+        restartHideTimer();
+        showToast(QStringLiteral("已退出无边框模式"));
+    }
+}
+
+void MainWindow::applyWindowOpacity(int percent)
+{
+    const int clamped = qBound(30, percent, 100);
+    setWindowOpacity(clamped / 100.0);
+    QSettings().setValue(QStringLiteral("ui/opacity"), clamped);
+}
+
 bool MainWindow::enterWallpaperMode()
 {
     if (m_wallpaperMode)
@@ -3370,6 +3644,7 @@ void MainWindow::createWallpaperTray()
     m_trayIcon->setToolTip(QStringLiteral("MatrixPlayer · 动态壁纸"));
 
     m_trayMenu = new QMenu;
+    Theme::prepareMenu(*m_trayMenu);
     m_trayPlayAction = m_trayMenu->addAction(
         m_engine.state() == PlayerEngine::State::Playing ? QStringLiteral("暂停")
                                                          : QStringLiteral("播放"));
@@ -3484,6 +3759,9 @@ void MainWindow::updateLoopUi()
 
 void MainWindow::togglePlaylist()
 {
+    // 迷你 / 无边框模式下播放列表不可用（控制栏入口也已隐藏）。
+    if (m_miniMode || m_immersiveMode)
+        return;
     if (m_playlistCollapsed && !m_playlistVisible) {
         setPlaylistCollapsed(false, false);
         setPlaylistVisible(true);
@@ -3498,7 +3776,7 @@ void MainWindow::togglePlaylist()
 
 void MainWindow::setPlaylistVisible(bool visible)
 {
-    if (isFullscreenState() && visible)
+    if (visible && (isFullscreenState() || m_miniMode || m_immersiveMode))
         return;
     m_playlistVisible = visible;
     m_playlistPanel->setVisible(visible);
@@ -3647,8 +3925,8 @@ void MainWindow::updatePlaylistHandle()
     m_playlistHandle->setToolTip(m_playlistCollapsed
                                      ? QStringLiteral("展开播放列表")
                                      : QStringLiteral("折叠播放列表"));
-    const bool show = m_playlistVisible && !isFullscreenState()
-        && (!m_playlistCollapsed || m_handleHoverShown);
+    const bool show = !m_miniMode && !m_immersiveMode && m_playlistVisible
+        && !isFullscreenState() && (!m_playlistCollapsed || m_handleHoverShown);
     m_playlistHandle->setVisible(show);
     if (show)
         m_playlistHandle->raise();
@@ -3870,7 +4148,8 @@ void MainWindow::rememberNormalGeometry()
 {
     // 状态切换过程中（showNormal / showMaximized / showFullScreen）会连续触发
     // resize/move，这时拿到的几何是过渡尺寸，记下来会把「还原」的目标弄坏。
-    if (m_windowTransition || !isVisible() || isFullscreenState() || isZoomedState())
+    if (m_windowTransition || !isVisible() || isFullscreenState() || isZoomedState()
+        || m_miniMode)
         return;
     // 排除与屏幕/可用区域几乎等大的“伪普通”几何（最大化、全屏过渡期间可能出现）。
     if (QScreen* s = screen()) {
@@ -3903,6 +4182,11 @@ void MainWindow::setFullscreen(bool fullscreen)
 {
     if (fullscreen == isFullscreenState())
         return;
+    // 迷你小窗 / 沉浸式模式直接切全屏会带回标题栏或丢掉形态，先回普通窗口。
+    if (fullscreen && m_miniMode)
+        setMiniMode(false);
+    if (fullscreen && m_immersiveMode)
+        setImmersiveMode(false);
 
     if (fullscreen) {
         // 记录进入全屏前的真实状态，供退出时准确恢复。
@@ -3971,6 +4255,7 @@ void MainWindow::showSpeedMenu(const QPoint& globalPos)
 {
     m_hideTimer->stop();
     QMenu menu(this);
+    Theme::prepareMenu(menu);
     auto* group = new QActionGroup(&menu);
     group->setExclusive(true);
 
@@ -4039,6 +4324,7 @@ void MainWindow::showQualityMenu(const QPoint& globalPos)
 {
     m_hideTimer->stop();
     QMenu menu(this);
+    Theme::prepareMenu(menu);
     populateQualityMenu(&menu);
     menu.exec(globalPos);
     restartHideTimer();
@@ -4108,6 +4394,7 @@ void MainWindow::showAudioMenu(const QPoint& globalPos)
 {
     m_hideTimer->stop();
     QMenu menu(this);
+    Theme::prepareMenu(menu);
     populateAudioMenu(&menu);
     menu.exec(globalPos);
     restartHideTimer();
@@ -4117,6 +4404,7 @@ void MainWindow::showSubtitleMenu(const QPoint& globalPos)
 {
     m_hideTimer->stop();
     QMenu menu(this);
+    Theme::prepareMenu(menu);
     populateSubtitleMenu(&menu);
     menu.exec(globalPos);
     restartHideTimer();
@@ -4192,14 +4480,8 @@ void MainWindow::populateSubtitleMenu(QMenu* menu)
 
     menu->addSeparator();
     auto* appearance = menu->addAction(QStringLiteral("字幕显示设置…"));
-    connect(appearance, &QAction::triggered, this, [this] {
-        m_hideTimer->stop();
-        m_settingsPanel->showSubtitle(
-            QCursor::pos(), m_subtitleOverlay->fontScale(), m_subtitleOverlay->textColor(),
-            m_subtitleOverlay->colorOverride(), m_subtitleOverlay->positionMode(),
-            m_subtitleOverlay->verticalOffset(), m_subtitleOverlay->isEnabled(),
-            m_subtitleOverlay->outlineScale(), m_subtitleOverlay->outlineOverride());
-    });
+    connect(appearance, &QAction::triggered, this,
+            [this] { openSettingsPanel(SettingsPanel::Section::Subtitle); });
     auto* load = menu->addAction(QStringLiteral("加载字幕文件…"));
     connect(load, &QAction::triggered, this, [this] {
         QFileDialog dialog(this, QStringLiteral("选择字幕"), QString(),
@@ -4223,6 +4505,7 @@ void MainWindow::showPlaylistItemMenu(int index, const QPoint& globalPos)
 {
     m_hideTimer->stop();
     QMenu menu(this);
+    Theme::prepareMenu(menu);
     if (index >= 0) {
         const QString itemPath = m_playlistModel.fileAt(index);
         auto* play = menu.addAction(QStringLiteral("播放"));
@@ -4310,10 +4593,13 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
         menu.addSeparator();
 
         auto* audioMenu = menu.addMenu(QStringLiteral("音轨"));
+        Theme::prepareMenu(*audioMenu);
         populateAudioMenu(audioMenu);
         auto* subtitleMenu = menu.addMenu(QStringLiteral("字幕"));
+        Theme::prepareMenu(*subtitleMenu);
         populateSubtitleMenu(subtitleMenu);
         auto* qualityMenu = menu.addMenu(QStringLiteral("清晰度"));
+        Theme::prepareMenu(*qualityMenu);
         populateQualityMenu(qualityMenu);
 
         auto* screenshot = menu.addAction(QStringLiteral("截取当前画面"));
@@ -4324,11 +4610,8 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
         auto* playbackSettings = menu.addAction(QStringLiteral("播放设置…"));
         connect(playbackSettings, &QAction::triggered, this, &MainWindow::showSettingsPanel);
         auto* pictureSettings = menu.addAction(QStringLiteral("画面调节…"));
-        connect(pictureSettings, &QAction::triggered, this, [this] {
-            m_hideTimer->stop();
-            m_settingsPanel->showPicture(QCursor::pos(), m_engine.brightness(),
-                                         m_engine.contrast(), m_engine.saturation());
-        });
+        connect(pictureSettings, &QAction::triggered, this,
+                [this] { openSettingsPanel(SettingsPanel::Section::Picture); });
         if (WallpaperMode::isSupported()) {
             auto* wallpaper = menu.addAction(m_wallpaperMode
                                                  ? QStringLiteral("退出动态壁纸")
@@ -4345,16 +4628,18 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
     auto* openUrl = menu.addAction(QStringLiteral("打开网络链接…"));
     connect(openUrl, &QAction::triggered, this, &MainWindow::openUrlDialog);
     auto* subtitleSettings = menu.addAction(QStringLiteral("字幕显示设置…"));
-    connect(subtitleSettings, &QAction::triggered, this, [this] {
-        m_hideTimer->stop();
-        m_settingsPanel->showSubtitle(
-            QCursor::pos(), m_subtitleOverlay->fontScale(), m_subtitleOverlay->textColor(),
-            m_subtitleOverlay->colorOverride(), m_subtitleOverlay->positionMode(),
-            m_subtitleOverlay->verticalOffset(), m_subtitleOverlay->isEnabled(),
-            m_subtitleOverlay->outlineScale(), m_subtitleOverlay->outlineOverride());
-    });
-    auto* playlist = menu.addAction(QStringLiteral("播放列表"));
-    connect(playlist, &QAction::triggered, this, &MainWindow::togglePlaylist);
+    connect(subtitleSettings, &QAction::triggered, this,
+            [this] { openSettingsPanel(SettingsPanel::Section::Subtitle); });
+    // 无边框模式没有播放列表面板，入口（按钮 / 快捷键 / 菜单）一并隐藏。
+    if (!m_immersiveMode) {
+        auto* playlist = menu.addAction(QStringLiteral("播放列表"));
+        connect(playlist, &QAction::triggered, this, &MainWindow::togglePlaylist);
+    }
+    // 快捷键挂在窗口上（Ctrl+Shift+M），这里只写提示文字：
+    // 再给菜单项注册一次的话，菜单打开时按快捷键会被两边各触发一次，等于没切换。
+    auto* borderless = menu.addAction(m_immersiveMode ? QStringLiteral("退出无边框模式\tCtrl+Shift+M")
+                                                      : QStringLiteral("无边框模式\tCtrl+Shift+M"));
+    connect(borderless, &QAction::triggered, this, &MainWindow::toggleImmersiveMode);
     auto* fullscreen = menu.addAction(isFullscreenState() ? QStringLiteral("退出全屏")
                                                     : QStringLiteral("全屏"));
     connect(fullscreen, &QAction::triggered, this, &MainWindow::toggleFullscreen);
@@ -4364,6 +4649,7 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
     connect(shortcutsAction, &QAction::triggered, this, &MainWindow::showShortcutHelp);
 
     auto* languageMenu = menu.addMenu(QStringLiteral("语言 / Language"));
+    Theme::prepareMenu(*languageMenu);
     auto* languageGroup = new QActionGroup(languageMenu);
     languageGroup->setExclusive(true);
     const auto addLanguage = [&](I18n::Language language) {
@@ -4385,15 +4671,60 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
 
 void MainWindow::showSettingsPanel()
 {
+    openSettingsPanel(SettingsPanel::Section::Playback);
+}
+
+void MainWindow::openSettingsPanel(SettingsPanel::Section section)
+{
     m_hideTimer->stop();
-    m_settingsPanel->showGeneral(QCursor::pos(), m_engine.hardwareDecoding(), m_showIntro,
-                                 Theme::paletteId(Theme::currentPalette()));
+    m_settingsPanel->showSection(QCursor::pos(), section, settingsPanelState());
+}
+
+SettingsPanel::State MainWindow::settingsPanelState() const
+{
+    SettingsPanel::State state;
+    state.hardwareDecoding = m_engine.hardwareDecoding();
+    state.lowMemory = m_engine.lowMemoryMode();
+    state.showIntro = m_showIntro;
+    state.themeId = Theme::currentThemeId();
+    state.customThemeColor = Theme::customAccent();
+    state.brightness = m_engine.brightness();
+    state.contrast = m_engine.contrast();
+    state.saturation = m_engine.saturation();
+    state.subtitleFontScale = m_subtitleOverlay->fontScale();
+    state.subtitleColor = m_subtitleOverlay->textColor();
+    state.subtitleColorOverride = m_subtitleOverlay->colorOverride();
+    state.subtitlePosition = m_subtitleOverlay->positionMode();
+    state.subtitleOffset = m_subtitleOverlay->verticalOffset();
+    state.subtitleEnabled = m_subtitleOverlay->isEnabled();
+    state.subtitleOutlineScale = m_subtitleOverlay->outlineScale();
+    state.subtitleOutlineOverride = m_subtitleOverlay->outlineOverride();
+    state.borderlessMode = m_immersiveMode;
+    state.windowOpacity = qRound(windowOpacity() * 100.0);
+    return state;
 }
 
 void MainWindow::setUiTheme(const QString& id, bool announce)
 {
-    const Theme::Palette palette = Theme::paletteFromId(id);
-    Theme::setPalette(palette);
+    QString appliedId = id;
+    QColor customColor;
+    if (id == QLatin1String("custom")) {
+        customColor = QColor(QSettings()
+                                 .value(QStringLiteral("ui/customAccent"))
+                                 .toString());
+        if (!customColor.isValid()) {
+            // 配置缺失时回退到默认主题，避免界面处于未定义配色。
+            appliedId = Theme::paletteId(Theme::Palette::Violet);
+            Theme::setCustomAccent(QColor());
+            Theme::setPalette(Theme::Palette::Violet);
+        } else {
+            Theme::setCustomAccent(customColor);
+        }
+    } else {
+        Theme::setCustomAccent(QColor());
+        Theme::setPalette(Theme::paletteFromId(id));
+        appliedId = Theme::paletteId(Theme::currentPalette());
+    }
     Theme::apply(*qApp);
     if (m_emptyState)
         m_emptyState->refreshTheme();
@@ -4405,10 +4736,14 @@ void MainWindow::setUiTheme(const QString& id, bool announce)
         m_controlBar->refreshTheme();
     for (QWidget* widget : QApplication::allWidgets())
         widget->update();
-    QSettings().setValue(QStringLiteral("ui/accentTheme"), Theme::paletteId(palette));
+    QSettings().setValue(QStringLiteral("ui/accentTheme"), appliedId);
     updateWindowRounding();
-    if (announce)
-        showToast(QStringLiteral("已切换主题：%1").arg(Theme::paletteName(palette)));
+    if (announce) {
+        showToast(appliedId == QLatin1String("custom")
+                      ? QStringLiteral("已应用自定义主题色：%1").arg(Theme::accent().name())
+                      : QStringLiteral("已切换主题：%1")
+                            .arg(Theme::paletteName(Theme::currentPalette())));
+    }
 }
 
 void MainWindow::takeScreenshot()
@@ -4514,9 +4849,11 @@ void MainWindow::showControls()
 {
     if (!m_controlBar)
         return;
+    const bool fullscreen = isFullscreenState();
     const bool wasHidden =
-        !m_controlBar->isVisible() || (isFullscreenState() && !m_titleBar->isVisible());
-    if (isFullscreenState()) {
+        !m_controlBar->isVisible() || (fullscreen && !m_titleBar->isVisible());
+    // 沉浸式无边框模式隐藏标题栏后不再浮现它，只显示悬浮控制栏。
+    if (fullscreen && !m_immersiveMode) {
         m_titleBar->show();
         m_titleBar->raise();
     }
@@ -4535,7 +4872,8 @@ void MainWindow::hideControls()
     if (m_controlBar->underMouse() || m_titleBar->underMouse())
         return;
 
-    if (isFullscreenState()) {
+    // 沉浸式模式与全屏一样：隐藏控制栏与光标，只留画面。标题栏本就隐藏。
+    if (isFullscreenState() || m_immersiveMode) {
         m_titleBar->hide();
         m_controlBar->hide();
         positionOverlays();
@@ -4556,7 +4894,8 @@ void MainWindow::restartHideTimer()
     if (!m_hideTimer)
         return;
     m_hideTimer->stop();
-    if (isFullscreenState() ||
+    // 沉浸式模式与全屏一样常驻隐藏计时：只要没有交互就隐藏控制栏。
+    if (isFullscreenState() || m_immersiveMode ||
         (m_engine.state() == PlayerEngine::State::Playing && m_engine.hasMedia()))
         m_hideTimer->start();
 }
@@ -4593,8 +4932,10 @@ void MainWindow::positionOverlays()
         return;
     const QRect area = m_body->rect();
     const bool fullscreen = isFullscreenState();
+    // 沉浸式无边框模式与全屏一样：视频铺满整窗，隐藏播放列表。
+    const bool immersive = m_immersiveMode;
     const bool playlistShown =
-        m_playlistVisible && !m_playlistCollapsed && !fullscreen;
+        m_playlistVisible && !m_playlistCollapsed && !fullscreen && !immersive;
     // 窗口变窄时按可用空间收敛面板宽度，避免把视频区挤没。
     const int playlistWidth = playlistShown ? clampPlaylistWidth(m_playlistWidth)
                                             : m_playlistWidth;
@@ -4607,7 +4948,7 @@ void MainWindow::positionOverlays()
         area.x(), area.y(), area.width(), area.height(),
         playlistWidth, int(playlistShown), int(m_playlistVisible),
         int(m_playlistCollapsed), int(fullscreen), int(m_handleHoverShown),
-        adSize.width(), adSize.height()};
+        int(m_miniMode), int(m_immersiveMode), adSize.width(), adSize.height()};
     if (key == m_lastOverlayKey) {
         schedulePlaylistResizeCursorUpdate();
         return;
@@ -4686,6 +5027,21 @@ void MainWindow::positionOverlays()
                                       handleWidth, m_playlistHandle->height());
         if (!animating)
             updatePlaylistHandle();
+    }
+    // 沉浸式模式下标题栏已隐藏，退出按钮浮在画面右上角。
+    if (m_immersiveExitButton) {
+        if (m_immersiveMode) {
+            constexpr int immersiveMargin = 10;
+            const int exitWidth = m_immersiveExitButton->width();
+            const int exitHeight = m_immersiveExitButton->height();
+            m_immersiveExitButton->setGeometry(videoArea.width() - exitWidth - immersiveMargin,
+                                              immersiveMargin, exitWidth, exitHeight);
+            m_immersiveExitButton->show();
+            if (!animating)
+                m_immersiveExitButton->raise();
+        } else {
+            m_immersiveExitButton->hide();
+        }
     }
     // 分隔条与折叠手柄必须压在面板之上，否则面板会挡住拖动区域。
     if (!animating) {

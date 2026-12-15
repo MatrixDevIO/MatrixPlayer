@@ -20,6 +20,32 @@ struct PlayerEngine::AsyncOpenResult {
     std::string error;
 };
 
+namespace {
+
+// 低内存模式下的解码输出上限：输出帧长边不超过 1080，
+// 4K 的 33MB/帧变成 1080p 的 8.3MB/帧。
+constexpr int kLowMemoryDimension = 1080;
+// 低内存模式下的视频包队列上限（个）。
+constexpr size_t kLowMemoryPacketLimit = 96;
+// 低内存模式下的解码线程数。
+constexpr int kLowMemoryThreads = 2;
+
+// 视频帧队列深度：队列里放的是全尺寸 RGBA8888 帧，4K 一帧 33MB。
+// 深度每多一帧就多一份全尺寸缓冲，高分辨率必须收紧。
+int frameQueueDepth(int width, int height, bool lowMemory)
+{
+    if (lowMemory)
+        return 2;
+    const long long pixels = static_cast<long long>(width) * height;
+    if (pixels >= 3840LL * 2160LL)
+        return 3;
+    if (pixels >= 2560LL * 1440LL)
+        return 4;
+    return 6;
+}
+
+} // namespace
+
 PlayerEngine::PlayerEngine(QObject* parent)
     : QObject(parent)
 {
@@ -204,6 +230,8 @@ bool PlayerEngine::startPlayback(const QString& path, qint64 startPositionMs)
     }
 
     m_frames.reset();
+    // 队列深度跟着分辨率走：4K 的全尺寸帧每帧 33MB，深度必须收紧。
+    m_frames.setMaxFrames(frameQueueDepth(m_info.width, m_info.height, m_lowMemoryMode));
     // 刚打开的输入本来就在开头；对网络源执行 seek 会额外发起一次阻塞的
     // Range 请求，这里只在确实需要跳转时才 seek。
     if (startSeconds > 0.0)
@@ -212,6 +240,7 @@ bool PlayerEngine::startPlayback(const QString& path, qint64 startPositionMs)
     m_videoClock.setSpeed(m_speed);
 
     m_lastPresentedPts = startSeconds;
+    m_presentFromSeconds = startSeconds > 0.0 ? startSeconds : -1.0;
     m_audioDrainedHandled = false;
     m_finishedEmitted = false;
     m_lastFrame = QImage();
@@ -231,7 +260,10 @@ bool PlayerEngine::startPlayback(const QString& path, qint64 startPositionMs)
         std::string videoError;
         videoStarted = m_videoDecoder.start(stream->codecpar, stream->time_base,
                                             m_demuxer.videoQueue(), &m_frames,
-                                            m_demuxer.fps(), m_hwEnabled, &videoError);
+                                            m_demuxer.fps(), m_hwEnabled,
+                                            m_lowMemoryMode ? kLowMemoryThreads : 0,
+                                            m_lowMemoryMode ? kLowMemoryDimension : 0,
+                                            &videoError);
         if (!videoStarted) {
             m_hasVideo = false;
             m_demuxer.setVideoEnabled(false);
@@ -333,6 +365,7 @@ void PlayerEngine::stop()
     m_lastFrame = QImage();
     m_lastAspect = 16.0 / 9.0;
     m_lastPresentedPts = 0.0;
+    m_presentFromSeconds = -1.0;
     m_lastEmittedMs = -1;
     m_pendingPauseAfterOpen = false;
 
@@ -398,6 +431,7 @@ void PlayerEngine::seek(qint64 positionMs)
     m_audio.flush(seconds);
 
     m_videoClock.set(seconds, m_state == State::Playing);
+    m_presentFromSeconds = seconds;
     m_audioDrainedHandled = false;
     m_finishedEmitted = false;
     m_lastPresentedPts = seconds;
@@ -484,6 +518,32 @@ void PlayerEngine::setHardwareDecoding(bool enabled)
     }
 }
 
+void PlayerEngine::setLowMemoryMode(bool enabled)
+{
+    if (m_lowMemoryMode == enabled)
+        return;
+    m_lowMemoryMode = enabled;
+
+    // 解封装侧的包队列上限。
+    m_demuxer.setVideoQueueLimit(enabled ? kLowMemoryPacketLimit : 384);
+    // 解码输出分辨率上限。
+    m_videoDecoder.setMaxDimension(enabled ? kLowMemoryDimension : 0);
+
+    // 正在播放时按新策略重开一次，让设置立刻生效。
+    if (m_demuxer.isOpen()) {
+        const QString path = m_path;
+        const qint64 position = m_positionMs;
+        const State previous = m_state;
+        const bool opened = open(path, position);
+        if (opened && previous == State::Paused) {
+            if (m_demuxer.isOpen())
+                pause();
+            else
+                m_pendingPauseAfterOpen = true;
+        }
+    }
+}
+
 void PlayerEngine::setPictureParams(int brightness, int contrast, int saturation)
 {
     m_brightness = std::max(-100, std::min(100, brightness));
@@ -515,6 +575,7 @@ void PlayerEngine::presentDueFrames(double clockSeconds)
         return;
 
     const int serial = queue->serial();
+    const bool seekFilter = m_presentFromSeconds >= 0.0;
     std::shared_ptr<VideoFrame> latest;
     std::shared_ptr<VideoFrame> frame;
 
@@ -522,6 +583,17 @@ void PlayerEngine::presentDueFrames(double clockSeconds)
         if (frame->serial != serial) {
             m_frames.tryPop(frame);
             continue;
+        }
+        if (seekFilter) {
+            // 关键帧到 seek 目标之间的帧直接丢掉；目标处的第一帧无论
+            // 时钟是否已到都立即呈现（暂停状态下时钟是静止的）。
+            if (frame->pts < m_presentFromSeconds - 0.0005) {
+                m_frames.tryPop(frame);
+                continue;
+            }
+            m_frames.tryPop(frame);
+            latest = frame;
+            break;
         }
         if (frame->pts > clockSeconds + 0.005)
             break;
@@ -531,6 +603,9 @@ void PlayerEngine::presentDueFrames(double clockSeconds)
 
     if (!latest)
         return;
+
+    if (seekFilter)
+        m_presentFromSeconds = -1.0;
 
     m_lastFrame = latest->image;
     m_lastAspect = latest->aspect;

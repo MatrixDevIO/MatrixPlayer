@@ -289,13 +289,32 @@ void IconButton::drawIcon(QPainter& painter, const QRectF& area, const QColor& c
         break;
     }
     case Icon::Settings: {
-        painter.drawEllipse(QPointF(0, 0), 4.2, 4.2);
+        // 齿轮：8 齿圆角外轮廓 + 内圈，与其它图标共用同一套描边参数。
+        constexpr int teeth = 8;
         constexpr double pi = 3.14159265358979323846;
-        for (int i = 0; i < 8; ++i) {
-            const double angle = i * pi / 4.0;
-            line(std::cos(angle) * 7.0, std::sin(angle) * 7.0, std::cos(angle) * 9.8,
-                 std::sin(angle) * 9.8);
+        constexpr double outerRadius = 9.3;
+        constexpr double rootRadius = 6.9;
+        constexpr double toothHalfAngle = 12.0;
+        constexpr double rootHalfAngle = 6.0;
+        const double stepAngle = 360.0 / teeth;
+        const QRectF outerRect(-outerRadius, -outerRadius, outerRadius * 2.0,
+                               outerRadius * 2.0);
+        const QRectF rootRect(-rootRadius, -rootRadius, rootRadius * 2.0, rootRadius * 2.0);
+
+        QPainterPath gear;
+        for (int i = 0; i < teeth; ++i) {
+            const double centerAngle = -90.0 + i * stepAngle;
+            const double rootStartAngle = centerAngle - stepAngle / 2.0 - rootHalfAngle;
+            if (i == 0) {
+                const double startRad = rootStartAngle * pi / 180.0;
+                gear.moveTo(rootRadius * std::cos(startRad), -rootRadius * std::sin(startRad));
+            }
+            gear.arcTo(rootRect, rootStartAngle, rootHalfAngle * 2.0);
+            gear.arcTo(outerRect, centerAngle - toothHalfAngle, toothHalfAngle * 2.0);
         }
+        gear.closeSubpath();
+        painter.drawPath(gear);
+        painter.drawEllipse(QPointF(0, 0), 3.4, 3.4);
         break;
     }
     case Icon::Screenshot: {
@@ -387,6 +406,12 @@ void IconButton::drawIcon(QPainter& painter, const QRectF& area, const QColor& c
     case Icon::Restore: {
         painter.drawRoundedRect(QRectF(-7.0, -7.0, 10.5, 10.5), 1.8, 1.8);
         painter.drawRoundedRect(QRectF(-3.5, -3.5, 10.5, 10.5), 1.8, 1.8);
+        break;
+    }
+    case Icon::Mini: {
+        // 大窗口 + 右下角小窗口，表示收起成紧凑小窗。
+        painter.drawRoundedRect(QRectF(-9.0, -8.0, 18.0, 16.0), 2.4, 2.4);
+        painter.drawRoundedRect(QRectF(0.5, -0.5, 6.5, 6.0), 1.4, 1.4);
         break;
     }
     case Icon::LoopAll: {

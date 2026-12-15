@@ -10,14 +10,20 @@ param(
     [string]$DistDir = (Join-Path $PSScriptRoot '..\dist\MatrixPlayer'),
     [string]$QtDir = 'D:\Qt\6.8.3\msvc2022_64',
     [string]$FfmpegBin = 'D:\Pocs\ffmpeg\bin',
-    [string]$Sdl2Dir = 'D:\Pocs\_deps\SDL2'
+    [string]$Sdl2Dir = 'D:\Pocs\_deps\SDL2',
+    # 要打包的可执行文件。多配置生成器（Visual Studio）下产物在 build\<Config>\ 下，
+    # 由 CMake 用 $<TARGET_FILE:MatrixPlayer> 传进来；留空则退回旧的 build 根目录。
+    [string]$SourceExe = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 $BuildDir = [System.IO.Path]::GetFullPath($BuildDir)
 $DistDir = [System.IO.Path]::GetFullPath($DistDir)
-$SourceExe = Join-Path $BuildDir 'MatrixPlayer.exe'
+if (-not $SourceExe) {
+    $SourceExe = Join-Path $BuildDir 'MatrixPlayer.exe'
+}
+$SourceExe = [System.IO.Path]::GetFullPath($SourceExe)
 $Windeployqt = Join-Path $QtDir 'bin\windeployqt.exe'
 
 if (-not (Test-Path $SourceExe)) {

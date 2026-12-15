@@ -5,6 +5,7 @@
 #include <QVector>
 #include <QMetaType>
 
+#include <algorithm>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -59,6 +60,18 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_queue.clear();
+        m_notFull.notify_all();
+    }
+
+    // 调整队列深度：超过上限的旧帧直接丢弃。
+    // 队列里放的是全尺寸 RGBA8888 帧，4K 一帧 33MB，深度从 6 降到 3 就是省下
+    // 100MB 上下，所以深度要跟着分辨率走。
+    void setMaxFrames(size_t max)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_max = std::max<size_t>(1, max);
+        while (m_queue.size() > m_max)
+            m_queue.pop_front();
         m_notFull.notify_all();
     }
 

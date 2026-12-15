@@ -5,6 +5,7 @@
 #include <QString>
 
 class QApplication;
+class QMenu;
 
 namespace Theme {
 
@@ -25,6 +26,13 @@ Palette paletteFromId(const QString& id);
 QString paletteName(Palette palette);
 Palette currentPalette();
 void setPalette(Palette palette);
+
+// 自定义主题色：设置后强调色体系由该颜色派生；传入无效颜色则取消自定义。
+void setCustomAccent(const QColor& color);
+QColor customAccent();
+bool isCustomAccent();
+// 当前主题标识：自定义时为 "custom"，否则为 paletteId。
+QString currentThemeId();
 
 QColor accent();
 QColor accentSecondary();
@@ -64,6 +72,7 @@ inline QColor withAlpha(const QColor& color, int alpha)
 }
 
 QString styleSheet();
+void prepareMenu(QMenu& menu);
 void apply(QApplication& app);
 
 } // namespace Theme

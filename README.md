@@ -51,6 +51,8 @@
 - 亮度、对比度、饱和度调节（OpenGL 片元着色器实时生效）
 - 硬解优先（Windows D3D11VA / DXVA2，macOS VideoToolbox，Linux VAAPI），失败自动切软解
 - 无边框窗口：标题栏 / 顶部空白 / 视频区均可拖动；四边与四角缩放；最大化记忆还原几何
+- 低内存模式：设置 → 播放设置中的单一开关，默认关闭；开启后解码输出压到 1080p，并收窄帧队列、视频包队列与解码线程数，显著降低内存占用（4K 播放私有内存约减半）
+- 无边框模式（原迷你模式）：`Ctrl+Shift+M` / `Ctrl+Shift+I`、标题栏按钮、右键菜单或设置面板进入，隐藏标题栏与播放列表让画面铺满窗口；右上角浮动退出按钮或 `Esc` 回到普通窗口，开机状态由 `ui/immersive` 记忆
 - 覆盖式透明控制栏：视频铺满到窗口底部，工具栏浮于画面之上，播放中静止自动淡出、移动浮现；播放/暂停为无底色白色图标，悬停仅有轻微圆形高亮
 - 品牌开场动画：默认关闭，可在设置中开启；开启后仍完整播放且可跳过
 - Windows 动态壁纸（Progman / WorkerW），托盘与 `Ctrl+Alt+W` 可退出
@@ -163,13 +165,13 @@ src/
 2. `av_hwdevice_ctx_create` 创建硬件设备；`get_format` 回调只在硬件像素格式（D3D11 / VAAPI / VideoToolbox / Vulkan）中选择。
 3. 解码得到硬件帧后，通过 `av_hwframe_transfer_data` 下载到系统内存，再交给 OpenGL 渲染；这样渲染路径与软解完全一致。
 4. 若解码连续失败 3 次，`Decoder::reopenSoftware()` 使用同一份 `AVCodecParameters` 重建软解上下文并 flush，播放不中断。
-5. 用户可在“画面调节”面板关闭硬解；切换时会以当前位置重新打开媒体，优先使用软解。
+5. 用户可在设置面板的“播放设置”页签关闭硬解；切换时会以当前位置重新打开媒体，优先使用软解。
 
 ## 字幕实现
 
 - `SubtitleService` 解析外挂 `.srt` / `.ass`，保存为带起止时间的字幕条目；ASS 会去掉样式标签，仅保留文本。
 - UI 线程按当前播放位置查找活动字幕，交给 `SubtitleOverlay`（透明、鼠标穿透的 QWidget）用 QPainter 绘制。
-- 字幕设置面板提供“显示字幕”开关、字号、位置（顶部 / 居中 / 底部）、垂直偏移、颜色、描边粗细与“覆盖字幕自带描边”；位置以视频区域高度比例计算，因此窗口缩放和 letterbox 后仍然对齐。该面板不再显示版本信息。
+- 设置面板包含“播放设置 / 画面调节 / 字幕设置”三个页签；字幕页提供“显示字幕”开关、字号、位置（顶部 / 居中 / 底部）、垂直偏移、颜色、描边粗细与“覆盖字幕自带描边”；位置以视频区域高度比例计算，因此窗口缩放和 letterbox 后仍然对齐。该面板不再显示版本信息。
 - 颜色选择为完全自绘的取色弹窗：饱和度 / 明度色板、色相条、12 个常用色和 HEX 输入框，实时预览并可通过“确定 / 取消”提交，替代 Qt 内置的 `QColorDialog`。
 - 内嵌字幕轨在打开媒体时后台扫描并加入字幕菜单。
 
@@ -387,12 +389,12 @@ cmake --build build --target deploy
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 ```
 
-流程：构建并部署 `dist\MatrixPlayer` → 构建 Qt 自绘安装器并 windeployqt → 用 NSIS 生成 `dist\MatrixPlayer-Setup-1.0.6.exe`。
+流程：构建并部署 `dist\MatrixPlayer` → 构建 Qt 自绘安装器并 windeployqt → 用 NSIS 生成 `dist\MatrixPlayer-Setup-1.0.9.exe`。
 
 - 安装界面完全自绘：暗色面板、圆角、自绘标题栏与按钮；单页布局，包含品牌 Logo、产品简介、自动轮播的功能展示、安装目录选择与居中的「立即安装」按钮。安装过程中显示固定在窗口底部的「取消安装」按钮；完成后进入成功页，显示成功图标与「恭喜你，安装完成」，默认勾选「立即启动」，点「完成」时按勾选状态启动播放器或直接关闭窗口。
 - 默认安装目录 `$PROGRAMFILES64\MatrixPlayer`；普通用户权限不足时回退到 `$LOCALAPPDATA\MatrixPlayer`，显式 `/D=` 指定其他目录时保持用户选择。
 - 创建桌面与开始菜单快捷方式，附带卸载程序。
-- 支持静默安装：`MatrixPlayer-Setup-1.0.6.exe /S`（可加 `/D=目标目录`）。
+- 支持静默安装：`MatrixPlayer-Setup-1.0.9.exe /S`（可加 `/D=目标目录`）。
 
 ## 打包注意事项
 

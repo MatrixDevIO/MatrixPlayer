@@ -263,7 +263,7 @@ bool Demuxer::adoptInput(AVFormatContext* fmt, const QString& path, std::string*
             m_fps = av_q2d(rate);
     }
 
-    m_videoQueue = std::make_unique<PacketQueue>(384);
+    m_videoQueue = std::make_unique<PacketQueue>(m_videoQueueLimit);
     m_audioQueue = std::make_unique<PacketQueue>(512);
 
     m_eof.store(false);
@@ -510,6 +510,13 @@ void Demuxer::setAudioEnabled(bool enabled)
     m_audioEnabled.store(enabled);
     if (!enabled && m_audioQueue)
         m_audioQueue->flush();
+}
+
+void Demuxer::setVideoQueueLimit(size_t packets)
+{
+    m_videoQueueLimit = std::max<size_t>(16, packets);
+    if (m_videoQueue)
+        m_videoQueue->setMax(m_videoQueueLimit);
 }
 
 AVStream* Demuxer::streamAt(int index) const{
