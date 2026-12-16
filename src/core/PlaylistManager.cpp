@@ -82,6 +82,17 @@ QStringList PlaylistManager::mediaFilters()
     return videoFilters() + audioFilters();
 }
 
+QStringList PlaylistManager::imageFilters()
+{
+    return {
+        QStringLiteral("*.png"),  QStringLiteral("*.jpg"),  QStringLiteral("*.jpeg"),
+        QStringLiteral("*.jfif"), QStringLiteral("*.bmp"),  QStringLiteral("*.gif"),
+        QStringLiteral("*.webp"), QStringLiteral("*.tif"),  QStringLiteral("*.tiff"),
+        QStringLiteral("*.ico"),  QStringLiteral("*.ppm"),  QStringLiteral("*.pgm"),
+        QStringLiteral("*.pbm"),  QStringLiteral("*.xbm"),  QStringLiteral("*.xpm"),
+    };
+}
+
 QStringList PlaylistManager::archiveFilters()
 {
     return {
@@ -142,6 +153,20 @@ bool PlaylistManager::isAudioFile(const QString& path)
 bool PlaylistManager::isMediaFile(const QString& path)
 {
     return isVideoFile(path) || isAudioFile(path);
+}
+
+bool PlaylistManager::isImageFile(const QString& path)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix.isEmpty())
+        return false;
+    static const QSet<QString> extensions = [] {
+        QSet<QString> set;
+        for (const QString& filter : imageFilters())
+            set.insert(filter.mid(2));
+        return set;
+    }();
+    return extensions.contains(suffix);
 }
 
 void PlaylistManager::setFiles(const QStringList& files)

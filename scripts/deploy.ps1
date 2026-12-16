@@ -43,6 +43,8 @@ Copy-Item $SourceExe $DistDir
 Write-Host "已复制 MatrixPlayer.exe"
 
 # FFmpeg 运行库（BtbN shared 构建）。
+# avfilter / avdevice 播放器本体并不链接，但随包的 ffmpeg.exe（在线解析 remux、下载合并）
+# 在导入表里依赖它们，缺一个就起不来，所以必须一起分发。
 $ffmpegPatterns = @(
     'avcodec*.dll', 'avformat*.dll', 'avutil*.dll',
     'swscale*.dll', 'swresample*.dll', 'avfilter*.dll', 'avdevice*.dll'
@@ -101,22 +103,56 @@ if (Test-Path $ffmpegExe) {
     Write-Host "已复制 ffmpeg.exe"
 }
 
-# 让 windeployqt 能找到 VCINSTALLDIR，从而附带 MSVC 运行库。
-if (-not $env:VCINSTALLDIR) {
+# 定位 MSVC：windeployqt 需要 VCINSTALLDIR，下面收集 CRT DLL 也要用。
+$vcRoot = $env:VCINSTALLDIR
+if (-not $vcRoot) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path $vswhere) {
         $vsPath = & $vswhere -latest -products * -property installationPath 2>$null
         if ($vsPath) {
-            $env:VCINSTALLDIR = Join-Path $vsPath 'VC'
+            $vcRoot = Join-Path $vsPath 'VC'
         }
     }
 }
+if ($vcRoot) {
+    $env:VCINSTALLDIR = $vcRoot
+}
 
 $env:PATH = (Join-Path $QtDir 'bin') + ';' + $env:PATH
-& $Windeployqt --release --no-translations --compiler-runtime --dir $DistDir $SourceExe
+# --no-translations      : 界面只提供中文，Qt 翻译文件用不到
+# --no-compiler-runtime  : 不要 18 MB 的 vc_redist.x64.exe（安装包里从来没人执行它），改放 CRT DLL
+# --no-system-dxc-compiler / --no-system-d3d-compiler :
+#                         界面是 Widgets + QOpenGLWidget，不经过 Qt RHI 的 D3D 后端，
+#                         dxcompiler.dll / dxil.dll / D3Dcompiler_47.dll 永远不会被加载
+# --skip-plugin-types    : 触摸板（generic）与网络状态（networkinformation）插件没有用到
+# --exclude-plugins      : HTTPS 由 qschannelbackend 负责，qcertonlybackend 多余
+& $Windeployqt --release --no-translations --no-compiler-runtime `
+    --no-system-dxc-compiler --no-system-d3d-compiler `
+    --skip-plugin-types generic,networkinformation --exclude-plugins qcertonlybackend `
+    --dir $DistDir $SourceExe
 if ($LASTEXITCODE -ne 0) {
     throw "windeployqt 失败，退出码 $LASTEXITCODE"
 }
+
+# MSVC 运行库：只放 Qt 实际 import 的 5 个 CRT DLL（约 1.1 MB）。
+# 比 vc_redist.x64.exe（18 MB，且安装流程里从不执行）小得多，干净系统也能直接启动。
+$crtNames = @('msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll',
+              'vcruntime140.dll', 'vcruntime140_1.dll')
+$crtDir = $null
+if ($vcRoot) {
+    $crtDir = Get-ChildItem (Join-Path $vcRoot 'Redist\MSVC') -Recurse -Filter 'vcruntime140.dll' `
+        -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC\d+\.CRT\\vcruntime140\.dll$' } |
+        Sort-Object FullName -Descending |
+        Select-Object -First 1 -ExpandProperty DirectoryName
+}
+if (-not $crtDir) {
+    throw "找不到 MSVC CRT 运行库（VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT），请检查 Visual Studio 安装。"
+}
+foreach ($name in $crtNames) {
+    Copy-Item (Join-Path $crtDir $name) $DistDir -Force
+}
+Write-Host "已复制 MSVC CRT 运行库（$crtNames）"
 
 # 文档与许可证一并放入发布目录。
 foreach ($name in @('README.md', 'README.en.md', 'LICENSE')) {

@@ -14,6 +14,8 @@
 #include "ui/ControlBar.h"
 #include "ui/EmptyState.h"
 #include "ui/FileDialog.h"
+#include "ui/ImageView.h"
+#include "ui/ImageToolBar.h"
 #include "ui/I18n.h"
 #include "ui/IconButton.h"
 #include "ui/PlaylistPanel.h"
@@ -42,6 +44,7 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFile>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QTextStream>
 #include <QGraphicsOpacityEffect>
@@ -106,6 +109,7 @@ constexpr int PlaylistWidth = 320;
 constexpr int PlaylistMinWidth = 240;
 constexpr int PlaylistWidthSafetyMargin = 320; // 视频区域至少保留的宽度
 constexpr int ControlBarHeight = 92;
+constexpr int ImageToolBarHeight = 46;
 
 // 种子 / 压缩包的文件子项都用「来源 + 标记 + 序号」表示，避免与真实路径冲突。
 QString groupFileToken(const QString& source, const QString& marker, int index)
@@ -799,6 +803,14 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_saveTimer, &QTimer::timeout, this, &MainWindow::saveProgress);
     m_saveTimer->start();
 
+    // 图片幻灯片：图片模式下按空格开启，每 3 秒切下一张。
+    m_slideshowTimer = new QTimer(this);
+    m_slideshowTimer->setInterval(3000);
+    connect(m_slideshowTimer, &QTimer::timeout, this, [this] {
+        if (m_imageMode && m_slideshowEnabled)
+            stepImage(1);
+    });
+
     qApp->installEventFilter(this);
     createShortcuts();
     showControls();
@@ -887,6 +899,50 @@ void MainWindow::buildUi()
     setCentralWidget(root);
 
     m_video = new VideoRender(m_body);
+    // 图片浏览画布：默认隐藏，打开图片时覆盖在视频区之上。
+    m_imageView = new ImageView(m_body);
+    m_imageView->setVisible(false);
+    connect(m_imageView, &ImageView::stepRequested, this, [this](int delta) {
+        if (m_imageMode)
+            stepImage(delta);
+    });
+    connect(m_imageView, &ImageView::contextMenuRequested, this,
+            [this](const QPoint& globalPos) { showVideoContextMenu(globalPos); });
+    connect(m_imageView, &ImageView::zoomChanged, this,
+            [this](double scale, bool fit) {
+                if (m_imageToolBar)
+                    m_imageToolBar->setZoom(scale, fit);
+            });
+
+    // 图片浏览浮动工具栏：底部居中的半透明胶囊，随鼠标活动浮现 / 自动隐藏。
+    m_imageToolBar = new ImageToolBar(m_body);
+    m_imageToolBar->setVisible(false);
+    connect(m_imageToolBar, &ImageToolBar::previousRequested, this, [this] { stepImage(-1); });
+    connect(m_imageToolBar, &ImageToolBar::nextRequested, this, [this] { stepImage(1); });
+    connect(m_imageToolBar, &ImageToolBar::zoomOutRequested, this, [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->zoomStep(-1);
+    });
+    connect(m_imageToolBar, &ImageToolBar::zoomInRequested, this, [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->zoomStep(1);
+    });
+    connect(m_imageToolBar, &ImageToolBar::fitRequested, this, [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->setFitMode();
+    });
+    connect(m_imageToolBar, &ImageToolBar::actualRequested, this, [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->setActualScale();
+    });
+    connect(m_imageToolBar, &ImageToolBar::rotateRequested, this, [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->rotateClockwise();
+    });
+    connect(m_imageToolBar, &ImageToolBar::slideshowRequested, this,
+            &MainWindow::toggleImageSlideshow);
+    connect(m_imageToolBar, &ImageToolBar::exitRequested, this,
+            [this] { leaveImageMode(true); });
     m_emptyState = new EmptyState(m_body);
     m_subtitleOverlay = new SubtitleOverlay(m_engine.subtitles(), m_body);
     m_playlistPanel = new PlaylistPanel(m_body);
@@ -1258,9 +1314,27 @@ void MainWindow::createShortcuts()
         addAction(action);
     };
 
-    addShortcut(QKeySequence(Qt::Key_Space), [this] { togglePlayPause(); });
-    addShortcut(QKeySequence(Qt::Key_Left), [this] { seekRelative(-5000); });
-    addShortcut(QKeySequence(Qt::Key_Right), [this] { seekRelative(5000); });
+    addShortcut(QKeySequence(Qt::Key_Space), [this] {
+        if (m_imageMode) {
+            toggleImageSlideshow();
+            return;
+        }
+        togglePlayPause();
+    });
+    addShortcut(QKeySequence(Qt::Key_Left), [this] {
+        if (m_imageMode) {
+            stepImage(-1);
+            return;
+        }
+        seekRelative(-5000);
+    });
+    addShortcut(QKeySequence(Qt::Key_Right), [this] {
+        if (m_imageMode) {
+            stepImage(1);
+            return;
+        }
+        seekRelative(5000);
+    });
     addShortcut(QKeySequence(QStringLiteral("Shift+Left")), [this] { seekRelative(-30000); });
     addShortcut(QKeySequence(QStringLiteral("Shift+Right")), [this] { seekRelative(30000); });
     addShortcut(QKeySequence(Qt::Key_Up), [this] {
@@ -1270,7 +1344,10 @@ void MainWindow::createShortcuts()
         m_engine.setVolume(std::max(0, m_engine.volume() - 5));
     });
     addShortcut(QKeySequence(Qt::Key_M), [this] { m_engine.setMuted(!m_engine.isMuted()); });
-    addShortcut(QKeySequence(Qt::Key_S), [this] { takeScreenshot(); });
+    addShortcut(QKeySequence(Qt::Key_S), [this] {
+        if (!m_imageMode)
+            takeScreenshot();
+    });
     addShortcut(QKeySequence(QStringLiteral("Ctrl+D")), [this] { downloadCurrentMedia(); });
     addShortcut(QKeySequence(Qt::Key_F), [this] { setFullscreen(!isFullscreenState()); });
     addShortcut(QKeySequence(Qt::Key_Escape), [this] {
@@ -1278,6 +1355,8 @@ void MainWindow::createShortcuts()
             setFullscreen(false);
         else if (m_immersiveMode)
             setImmersiveMode(false);
+        else if (m_imageMode)
+            leaveImageMode(true);
         else if (m_miniMode)
             setMiniMode(false);
     });
@@ -1301,7 +1380,38 @@ void MainWindow::createShortcuts()
         m_engine.setSpeed((std::min)(4.0, m_engine.speed() + 0.25));
     });
     addShortcut(QKeySequence(QStringLiteral("Ctrl+0")), [this] { m_engine.setSpeed(1.0); });
-    addShortcut(QKeySequence(Qt::Key_Delete), [this] { stopPlayback(); });
+    addShortcut(QKeySequence(Qt::Key_Delete), [this] {
+        if (m_imageMode) {
+            leaveImageMode(true);
+            return;
+        }
+        stopPlayback();
+    });
+    // 图片浏览：缩放 / 适应 / 1:1 / 旋转。
+    addShortcut(QKeySequence(Qt::Key_Plus), [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->zoomStep(1);
+    });
+    addShortcut(QKeySequence(Qt::Key_Equal), [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->zoomStep(1);
+    });
+    addShortcut(QKeySequence(Qt::Key_Minus), [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->zoomStep(-1);
+    });
+    addShortcut(QKeySequence(Qt::Key_0), [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->setFitMode();
+    });
+    addShortcut(QKeySequence(Qt::Key_1), [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->setActualScale();
+    });
+    addShortcut(QKeySequence(Qt::Key_R), [this] {
+        if (m_imageMode && m_imageView)
+            m_imageView->rotateClockwise();
+    });
     if (WallpaperMode::isSupported()) {
         addShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+W")),
                     [this] { toggleWallpaperMode(); });
@@ -1505,6 +1615,8 @@ void MainWindow::playTorrent(const QString& source, int fileIndex)
 {
     if (!m_torrent || source.trimmed().isEmpty())
         return;
+    if (m_imageMode)
+        leaveImageMode(false);
     m_replayMedia.clear();
     const QString trimmed = source.trimmed();
     logPlaylistDebug(QStringLiteral("playTorrent source=%1 fileIndex=%2")
@@ -1579,6 +1691,8 @@ void MainWindow::playArchive(const QString& archivePath, int fileIndex)
 {
     if (!m_archive || archivePath.trimmed().isEmpty())
         return;
+    if (m_imageMode)
+        leaveImageMode(false);
     m_replayMedia.clear();
     m_archiveSource = QFileInfo(archivePath.trimmed()).absoluteFilePath();
     m_pendingArchiveFileIndex = fileIndex;
@@ -1674,6 +1788,12 @@ void MainWindow::openPath(const QString& path, bool directHls)
         return;
     }
 
+    // 图片：进入图片浏览模式，不加入视频播放列表。
+    if (PlaylistManager::isImageFile(path) && QFileInfo(path).isFile()) {
+        browseImages(QStringList{ QFileInfo(path).absoluteFilePath() }, 0);
+        return;
+    }
+
     if (PlaylistManager::isNetworkUrl(path)) {
         logPlaylistDebug(QStringLiteral("openPath(network) addFile path=%1").arg(path));
         const int index = m_playlistModel.addFile(path.trimmed());
@@ -1692,6 +1812,12 @@ void MainWindow::openPath(const QString& path, bool directHls)
         const int added = m_playlistModel.scanDirectory(info.absoluteFilePath());
         updatePlaylistUi();
         if (added <= 0) {
+            // 目录里没有音视频时，有图片就直接开始浏览。
+            const QStringList images = collectImageFiles(info.absoluteFilePath(), true);
+            if (!images.isEmpty()) {
+                browseImages(images, 0);
+                return;
+            }
             showToast(QStringLiteral("文件夹中没有找到视频文件"));
             return;
         }
@@ -1726,7 +1852,28 @@ void MainWindow::openFileDialog()
     const QStringList files = FileDialog::pickFiles(this);
     if (files.isEmpty())
         return;
-    addFilesAndPlay(files, files.first());
+    QStringList images;
+    QStringList media;
+    for (const QString& file : files) {
+        if (PlaylistManager::isImageFile(file))
+            images << file;
+        else
+            media << file;
+    }
+    // 只选了图片：进入图片浏览；混选时视频优先，图片忽略。
+    if (media.isEmpty() && !images.isEmpty()) {
+        browseImages(images, 0);
+        return;
+    }
+    addFilesAndPlay(media, media.first());
+}
+
+void MainWindow::openImageDialog()
+{
+    const QStringList files = FileDialog::pickImageFiles(this);
+    if (files.isEmpty())
+        return;
+    browseImages(files, 0);
 }
 
 void MainWindow::openFolderDialog()
@@ -1742,6 +1889,14 @@ void MainWindow::openFolderDialog()
         added += m_playlistModel.scanDirectory(dir);
     updatePlaylistUi();
     if (added <= 0) {
+        // 目录里没有音视频时，有图片就直接开始浏览。
+        QStringList images;
+        for (const QString& dir : dirs)
+            images << collectImageFiles(dir, true);
+        if (!images.isEmpty()) {
+            browseImages(images, 0);
+            return;
+        }
         showToast(QStringLiteral("文件夹中没有找到视频文件"));
         return;
     }
@@ -2177,6 +2332,8 @@ void MainWindow::playDirectResolved(const QString& path)
 {
     if (path.isEmpty())
         return;
+    if (m_imageMode)
+        leaveImageMode(false);
     logPlaylistDebug(QStringLiteral("playDirectResolved path=%1").arg(path));
 
     // 不进播放列表，所以不设置列表 currentIndex；播完也不跳到列表下一集。
@@ -2616,6 +2773,11 @@ void MainWindow::showShortcutHelp()
         "<tr><td class='key'>Ctrl + 0</td><td>恢复 1.0x</td></tr>"
         "<tr><td class='key'>Ctrl + L</td><td>显示 / 隐藏播放列表</td></tr>"
         "<tr><td class='key'>Ctrl + Shift + M</td><td>无边框模式（Ctrl + Shift + I 同效）</td></tr>"
+        "<tr><td class='key'>← / →</td><td>图片模式：上一张 / 下一张（Shift + 滚轮同效）</td></tr>"
+        "<tr><td class='key'>空格</td><td>图片模式：幻灯片播放 / 暂停</td></tr>"
+        "<tr><td class='key'>滚轮 / + / -</td><td>图片模式：以光标为锚放大缩小</td></tr>"
+        "<tr><td class='key'>0 / 1 · 双击</td><td>图片模式：适应窗口 / 1:1</td></tr>"
+        "<tr><td class='key'>R</td><td>图片模式：顺时针旋转 90°</td></tr>"
         "<tr><td class='key'>Ctrl + Shift + W</td><td>动态壁纸模式</td></tr>"
         "<tr><td class='key'>Ctrl + Alt + W</td><td>全局退出 / 进入壁纸</td></tr>"
         "<tr><td class='key'>Delete</td><td>停止播放</td></tr>"
@@ -2659,6 +2821,8 @@ void MainWindow::playIndex(int index)
 {
     if (index < 0 || index >= m_playlistModel.count())
         return;
+    if (m_imageMode)
+        leaveImageMode(false);
 
     m_replayMedia.clear();
     const QString path = m_playlistModel.fileAt(index);
@@ -2803,6 +2967,8 @@ void MainWindow::playResolved(int index, const QString& path)
 
 void MainWindow::playDirect(const QString& path, const QString& title)
 {
+    if (m_imageMode)
+        leaveImageMode(false);
     m_replayMedia.clear();
     // HLS 清单等「不进播放列表」的媒体：直接开播，不设置列表 currentIndex，
     // 播完也不要自动跳到列表里的下一集。
@@ -2903,6 +3069,10 @@ void MainWindow::playPrevious()
 
 void MainWindow::stopPlayback()
 {
+    if (m_imageMode) {
+        leaveImageMode(true);
+        return;
+    }
     stopPlaybackInternal(false);
 }
 
@@ -4572,8 +4742,327 @@ void MainWindow::showPlaylistItemMenu(int index, const QPoint& globalPos)
     restartHideTimer();
 }
 
+// ---------------------------------------------------------------------------
+// 图片浏览
+// ---------------------------------------------------------------------------
+
+QStringList MainWindow::collectImageFiles(const QString& dir, bool recursive)
+{
+    QStringList images;
+    const QDirIterator::IteratorFlags flags =
+        recursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags;
+    QDirIterator it(dir, PlaylistManager::imageFilters(), QDir::Files | QDir::Readable, flags);
+    while (it.hasNext())
+        images << it.next();
+    images.sort(Qt::CaseInsensitive);
+    return images;
+}
+
+void MainWindow::browseImages(const QStringList& files, int index)
+{
+    QStringList valid;
+    for (const QString& file : files) {
+        const QFileInfo info(file);
+        if (!info.isFile() || !PlaylistManager::isImageFile(info.absoluteFilePath()))
+            continue;
+        const QString absolute = info.absoluteFilePath();
+        if (!valid.contains(absolute))
+            valid << absolute;
+    }
+    if (valid.isEmpty()) {
+        showToast(QStringLiteral("没有可浏览的图片"));
+        return;
+    }
+
+    int target = qBound(0, index, valid.size() - 1);
+    // 单张图片：自动收集同目录其他图片，按文件名顺序连续浏览。
+    if (valid.size() == 1) {
+        const QString absolute = valid.first();
+        const QStringList siblings =
+            collectImageFiles(QFileInfo(absolute).absolutePath(), false);
+        if (siblings.size() > 1 && siblings.contains(absolute)) {
+            target = siblings.indexOf(absolute);
+            valid = siblings;
+        }
+    }
+
+    // 切到图片前停掉视频播放与后台下载 / 解压。
+    if (m_engine.hasMedia()) {
+        saveProgress();
+        m_engine.stop();
+    }
+    if (m_torrent && m_torrent->isActive())
+        m_torrent->stop();
+    if (m_archive && m_archive->isActive())
+        m_archive->stop();
+    if (m_urlResolver)
+        m_urlResolver->stopStream();
+    m_streamingPlayback = false;
+    m_streamCachePath.clear();
+    m_streamCachePageUrl.clear();
+
+    if (!m_imageMode) {
+        if (m_settingsPanel)
+            m_settingsPanel->hide();
+        m_playlistVisibleBeforeImage = m_playlistVisible;
+        m_imageMode = true;
+        m_slideshowEnabled = false;
+        m_emptyState->hide();
+        if (m_adOverlay)
+            m_adOverlay->hideAd();
+        m_subtitleOverlay->hide();
+        m_controlBar->hide();
+        m_controlBar->setPlaying(false);
+        m_video->clearFrame();
+        m_playlistVisible = false;
+        m_playlistPanel->hide();
+        if (m_playlistHandle)
+            m_playlistHandle->setVisible(false);
+        m_playlistModel.setCurrentIndex(-1);
+        m_currentMediaTitle.clear();
+        m_replayMedia.clear();
+        m_directPlayback = false;
+        updatePlaylistUi();
+        if (m_imageView) {
+            m_imageView->show();
+            m_imageView->raise();
+        }
+    }
+
+    m_imageFiles = valid;
+    m_slideshowEnabled = false;
+    if (m_slideshowTimer)
+        m_slideshowTimer->stop();
+    positionOverlays();
+    showImageAt(target);
+    showImageToolBar();
+    restartHideTimer();
+}
+
+bool MainWindow::showImageAt(int index)
+{
+    if (!m_imageMode || m_imageFiles.isEmpty() || !m_imageView)
+        return false;
+    const int count = m_imageFiles.size();
+    index = ((index % count) + count) % count;
+    const QString path = m_imageFiles.at(index);
+    QString error;
+    if (!m_imageView->loadFile(path, &error)) {
+        showToast(QStringLiteral("无法打开图片：%1").arg(QFileInfo(path).fileName()));
+        return false;
+    }
+    m_imageIndex = index;
+    m_replayMedia.clear();
+    updateImageInfo();
+    const QString name = QFileInfo(path).fileName();
+    const QString title = count > 1 ? QStringLiteral("%1 (%2/%3)").arg(name).arg(index + 1).arg(count)
+                                    : name;
+    m_titleBar->setTitle(title);
+    setWindowTitle(QStringLiteral("%1 — MatrixPlayer").arg(title));
+    m_imageView->setSlideshowActive(m_slideshowEnabled && count > 1);
+    if (m_slideshowEnabled && m_slideshowTimer)
+        m_slideshowTimer->start();
+    updateImageToolBar();
+    m_imageView->raise();
+    if (m_imageToolBar && m_imageToolBar->isVisible())
+        m_imageToolBar->raise();
+    return true;
+}
+
+void MainWindow::updateImageInfo()
+{
+    if (!m_imageView || m_imageIndex < 0 || m_imageIndex >= m_imageFiles.size())
+        return;
+    const QSize size = m_imageView->sourceSize();
+    const QString name = QFileInfo(m_imageFiles.at(m_imageIndex)).fileName();
+    m_imageView->setInfoText(QStringLiteral("%1 · %2×%3 · %4 / %5")
+                                 .arg(name)
+                                 .arg(size.width())
+                                 .arg(size.height())
+                                 .arg(m_imageIndex + 1)
+                                 .arg(m_imageFiles.size()));
+}
+
+void MainWindow::stepImage(int delta)
+{
+    if (!m_imageMode || m_imageFiles.size() < 2)
+        return;
+    const int count = m_imageFiles.size();
+    int cur = m_imageIndex;
+    // 坏图 / 损坏文件自动跳过，最多试一圈。
+    for (int attempt = 0; attempt < count; ++attempt) {
+        cur = ((cur + delta) % count + count) % count;
+        if (showImageAt(cur))
+            return;
+    }
+}
+
+void MainWindow::toggleImageSlideshow()
+{
+    if (!m_imageMode)
+        return;
+    if (m_imageFiles.size() < 2) {
+        showToast(QStringLiteral("至少两张图片才能幻灯片播放"));
+        return;
+    }
+    m_slideshowEnabled = !m_slideshowEnabled;
+    if (m_slideshowTimer) {
+        if (m_slideshowEnabled)
+            m_slideshowTimer->start();
+        else
+            m_slideshowTimer->stop();
+    }
+    if (m_imageView)
+        m_imageView->setSlideshowActive(m_slideshowEnabled);
+    updateImageToolBar();
+    showToast(m_slideshowEnabled ? QStringLiteral("幻灯片播放（空格暂停）")
+                                 : QStringLiteral("已暂停幻灯片"));
+}
+
+void MainWindow::updateImageToolBar()
+{
+    if (!m_imageToolBar)
+        return;
+    const bool multiple = m_imageFiles.size() > 1;
+    m_imageToolBar->setHasMultiple(multiple);
+    m_imageToolBar->setSlideshowActive(m_slideshowEnabled && multiple);
+    if (m_imageView)
+        m_imageToolBar->setZoom(m_imageView->scale(), m_imageView->fitMode());
+}
+
+void MainWindow::showImageToolBar()
+{
+    if (!m_imageMode || !m_imageToolBar)
+        return;
+    // 工具栏浮现时把信息条抬到上方，避免重叠。
+    if (m_imageView)
+        m_imageView->setInfoBottomMargin(ImageToolBarHeight + 22);
+    if (!m_imageToolBar->isVisible())
+        m_imageToolBar->show();
+    m_imageToolBar->raise();
+    updateImageToolBar();
+}
+
+void MainWindow::hideImageToolBar()
+{
+    if (!m_imageToolBar || !m_imageToolBar->isVisible())
+        return;
+    // 鼠标停在工具栏上时不收起，方便连续操作。
+    if (m_imageToolBar->underMouse())
+        return;
+    m_imageToolBar->hide();
+    if (m_imageView)
+        m_imageView->setInfoBottomMargin(18);
+}
+
+void MainWindow::leaveImageMode(bool restoreUi)
+{
+    if (!m_imageMode)
+        return;
+    m_imageMode = false;
+    m_slideshowEnabled = false;
+    if (m_slideshowTimer)
+        m_slideshowTimer->stop();
+    m_imageFiles.clear();
+    m_imageIndex = -1;
+    if (m_imageView) {
+        m_imageView->clear();
+        m_imageView->hide();
+        m_imageView->setInfoBottomMargin(18);
+    }
+    if (m_imageToolBar)
+        m_imageToolBar->hide();
+    m_playlistVisible = m_playlistVisibleBeforeImage;
+    m_subtitleOverlay->show();
+    if (restoreUi) {
+        m_emptyState->show();
+        m_emptyState->raise();
+        m_titleBar->setTitle(QStringLiteral("MatrixPlayer"));
+        setWindowTitle(QStringLiteral("MatrixPlayer"));
+        positionOverlays();
+        showControls();
+        restartHideTimer();
+        showToast(QStringLiteral("已退出图片浏览"));
+    } else {
+        positionOverlays();
+    }
+}
+
+void MainWindow::showImageContextMenu(const QPoint& globalPos)
+{
+    m_hideTimer->stop();
+    QMenu menu(this);
+    Theme::prepareMenu(menu);
+    const bool multiple = m_imageFiles.size() > 1;
+
+    auto* previous = menu.addAction(QStringLiteral("上一张"));
+    previous->setEnabled(multiple);
+    previous->setShortcut(QKeySequence(Qt::Key_Left));
+    connect(previous, &QAction::triggered, this, [this] { stepImage(-1); });
+    auto* next = menu.addAction(QStringLiteral("下一张"));
+    next->setEnabled(multiple);
+    next->setShortcut(QKeySequence(Qt::Key_Right));
+    connect(next, &QAction::triggered, this, [this] { stepImage(1); });
+    auto* slideshow = menu.addAction(m_slideshowEnabled ? QStringLiteral("暂停幻灯片")
+                                                         : QStringLiteral("幻灯片播放"));
+    slideshow->setEnabled(multiple);
+    slideshow->setShortcut(QKeySequence(Qt::Key_Space));
+    connect(slideshow, &QAction::triggered, this, &MainWindow::toggleImageSlideshow);
+    menu.addSeparator();
+
+    auto* fit = menu.addAction(QStringLiteral("适应窗口"));
+    fit->setShortcut(QKeySequence(Qt::Key_0));
+    connect(fit, &QAction::triggered, this, [this] {
+        if (m_imageView)
+            m_imageView->setFitMode();
+    });
+    auto* actual = menu.addAction(QStringLiteral("实际大小 (1:1)"));
+    actual->setShortcut(QKeySequence(Qt::Key_1));
+    connect(actual, &QAction::triggered, this, [this] {
+        if (m_imageView)
+            m_imageView->setActualScale();
+    });
+    auto* zoomIn = menu.addAction(QStringLiteral("放大"));
+    zoomIn->setShortcut(QKeySequence(Qt::Key_Plus));
+    connect(zoomIn, &QAction::triggered, this, [this] {
+        if (m_imageView)
+            m_imageView->zoomStep(1);
+    });
+    auto* zoomOut = menu.addAction(QStringLiteral("缩小"));
+    zoomOut->setShortcut(QKeySequence(Qt::Key_Minus));
+    connect(zoomOut, &QAction::triggered, this, [this] {
+        if (m_imageView)
+            m_imageView->zoomStep(-1);
+    });
+    auto* rotate = menu.addAction(QStringLiteral("顺时针旋转 90°"));
+    rotate->setShortcut(QKeySequence(Qt::Key_R));
+    connect(rotate, &QAction::triggered, this, [this] {
+        if (m_imageView)
+            m_imageView->rotateClockwise();
+    });
+    menu.addSeparator();
+
+    auto* openImage = menu.addAction(QStringLiteral("浏览图片…"));
+    connect(openImage, &QAction::triggered, this, &MainWindow::openImageDialog);
+    auto* open = menu.addAction(QStringLiteral("打开文件…"));
+    connect(open, &QAction::triggered, this, &MainWindow::openFileDialog);
+    auto* fullscreen = menu.addAction(isFullscreenState() ? QStringLiteral("退出全屏")
+                                                          : QStringLiteral("全屏"));
+    fullscreen->setShortcut(QKeySequence(Qt::Key_F));
+    connect(fullscreen, &QAction::triggered, this, &MainWindow::toggleFullscreen);
+    menu.addSeparator();
+    auto* exitImage = menu.addAction(QStringLiteral("退出图片浏览"));
+    exitImage->setShortcut(QKeySequence(Qt::Key_Escape));
+    connect(exitImage, &QAction::triggered, this, [this] { leaveImageMode(true); });
+    menu.exec(globalPos);
+}
+
 void MainWindow::showVideoContextMenu(const QPoint& globalPos)
 {
+    if (m_imageMode) {
+        showImageContextMenu(globalPos);
+        return;
+    }
     m_hideTimer->stop();
     QMenu menu(this);
     const bool hasMedia = m_engine.hasMedia();
@@ -4623,6 +5112,8 @@ void MainWindow::showVideoContextMenu(const QPoint& globalPos)
 
     auto* open = menu.addAction(QStringLiteral("打开文件…"));
     connect(open, &QAction::triggered, this, &MainWindow::openFileDialog);
+    auto* openImage = menu.addAction(QStringLiteral("浏览图片…"));
+    connect(openImage, &QAction::triggered, this, &MainWindow::openImageDialog);
     auto* openFolder = menu.addAction(QStringLiteral("打开文件夹…"));
     connect(openFolder, &QAction::triggered, this, &MainWindow::openFolderDialog);
     auto* openUrl = menu.addAction(QStringLiteral("打开网络链接…"));
@@ -4849,6 +5340,16 @@ void MainWindow::showControls()
 {
     if (!m_controlBar)
         return;
+    if (m_imageMode) {
+        // 图片模式不显示播放控制栏，改用浮动图片工具栏；全屏时标题栏随鼠标浮现，光标恢复。
+        showImageToolBar();
+        if (isFullscreenState() && !m_immersiveMode) {
+            m_titleBar->show();
+            m_titleBar->raise();
+        }
+        unsetCursor();
+        return;
+    }
     const bool fullscreen = isFullscreenState();
     const bool wasHidden =
         !m_controlBar->isVisible() || (fullscreen && !m_titleBar->isVisible());
@@ -4871,6 +5372,15 @@ void MainWindow::hideControls()
         return;
     if (m_controlBar->underMouse() || m_titleBar->underMouse())
         return;
+
+    if (m_imageMode) {
+        hideImageToolBar();
+        if (isFullscreenState() || m_immersiveMode) {
+            m_titleBar->hide();
+            setCursor(Qt::BlankCursor);
+        }
+        return;
+    }
 
     // 沉浸式模式与全屏一样：隐藏控制栏与光标，只留画面。标题栏本就隐藏。
     if (isFullscreenState() || m_immersiveMode) {
@@ -4895,7 +5405,8 @@ void MainWindow::restartHideTimer()
         return;
     m_hideTimer->stop();
     // 沉浸式模式与全屏一样常驻隐藏计时：只要没有交互就隐藏控制栏。
-    if (isFullscreenState() || m_immersiveMode ||
+    // 图片模式同样静止后收起浮动工具栏。
+    if (m_imageMode || isFullscreenState() || m_immersiveMode ||
         (m_engine.state() == PlayerEngine::State::Playing && m_engine.hasMedia()))
         m_hideTimer->start();
 }
@@ -4935,7 +5446,7 @@ void MainWindow::positionOverlays()
     // 沉浸式无边框模式与全屏一样：视频铺满整窗，隐藏播放列表。
     const bool immersive = m_immersiveMode;
     const bool playlistShown =
-        m_playlistVisible && !m_playlistCollapsed && !fullscreen && !immersive;
+        m_playlistVisible && !m_playlistCollapsed && !fullscreen && !immersive && !m_imageMode;
     // 窗口变窄时按可用空间收敛面板宽度，避免把视频区挤没。
     const int playlistWidth = playlistShown ? clampPlaylistWidth(m_playlistWidth)
                                             : m_playlistWidth;
@@ -4948,7 +5459,8 @@ void MainWindow::positionOverlays()
         area.x(), area.y(), area.width(), area.height(),
         playlistWidth, int(playlistShown), int(m_playlistVisible),
         int(m_playlistCollapsed), int(fullscreen), int(m_handleHoverShown),
-        int(m_miniMode), int(m_immersiveMode), adSize.width(), adSize.height()};
+        int(m_miniMode), int(m_immersiveMode), int(m_imageMode),
+        adSize.width(), adSize.height()};
     if (key == m_lastOverlayKey) {
         schedulePlaylistResizeCursorUpdate();
         return;
@@ -4961,6 +5473,8 @@ void MainWindow::positionOverlays()
         videoArea.setWidth(area.width() - playlistWidth);
 
     m_video->setGeometry(videoArea);
+    if (m_imageView)
+        m_imageView->setGeometry(videoArea);
     m_emptyState->setGeometry(videoArea);
     m_subtitleOverlay->setGeometry(videoArea);
 
@@ -5000,6 +5514,19 @@ void MainWindow::positionOverlays()
     m_controlBar->setGeometry(0, area.height() - ControlBarHeight, overlayWidth,
                               ControlBarHeight);
 
+    // 图片浮动工具栏：画面底部居中，窗口 / 播放列表布局变化时跟随。
+    if (m_imageToolBar) {
+        if (m_imageMode) {
+            const int barWidth = m_imageToolBar->sizeHint().width();
+            const int barX = videoArea.x() + qMax(0, (videoArea.width() - barWidth) / 2);
+            const int barY =
+                videoArea.y() + qMax(0, videoArea.height() - ImageToolBarHeight - 18);
+            m_imageToolBar->setGeometry(barX, barY, barWidth, ImageToolBarHeight);
+        } else if (m_imageToolBar->isVisible()) {
+            m_imageToolBar->hide();
+        }
+    }
+
     // 几何动画期间 Z 序、手柄显隐、光标状态都不会变，每帧重复 raise() 与
     // 状态刷新只会挤占这一帧的预算；动画结束后 finishWindowAnimation 会再
     // 触发一次完整布局把这些补回来。
@@ -5010,6 +5537,11 @@ void MainWindow::positionOverlays()
         if (fullscreen && m_titleBar->isVisible())
             m_titleBar->raise();
         m_controlBar->raise();
+        // 图片画布压在视频渲染之上，图片浏览时独占画面。
+        if (m_imageView && m_imageView->isVisible())
+            m_imageView->raise();
+        if (m_imageToolBar && m_imageToolBar->isVisible())
+            m_imageToolBar->raise();
         // 字幕位于控制栏之上，避免半透明工具栏遮挡字幕。
         m_subtitleOverlay->raise();
         if (m_adOverlay && m_adOverlay->isVisible())
@@ -5209,8 +5741,16 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
                 widget == m_playlistPanel || m_playlistPanel->isAncestorOf(widget);
             // 分隔条要自己处理拖动，不能被当成「拖动窗口」的区域。
             const bool onPlaylistGrip = widget == m_playlistGrip;
+            // 图片画布自己的拖动是平移放大后的图片，不是移动窗口。
+            const bool onImageView =
+                m_imageView && (widget == m_imageView || m_imageView->isAncestorOf(widget));
+            // 图片浮动工具栏上的点击 / 拖动用于按钮操作，不拖窗口。
+            const bool onImageToolBar =
+                m_imageToolBar
+                && (widget == m_imageToolBar || m_imageToolBar->isAncestorOf(widget));
             const bool interactive = qobject_cast<QAbstractButton*>(widget)
-                || qobject_cast<QSlider*>(widget) || qobject_cast<QLineEdit*>(widget);
+                || qobject_cast<QSlider*>(widget) || qobject_cast<QLineEdit*>(widget)
+                || onImageView || onImageToolBar;
             dragZone = !inControlBar && !inPlaylist && !onPlaylistGrip && !interactive
                 && (widget == m_body || widget == m_titleBar
                     || m_body->isAncestorOf(widget) || m_titleBar->isAncestorOf(widget));
@@ -5397,11 +5937,13 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
             restartHideTimer();
             break;
         case QEvent::Enter:
-            if (watched == m_controlBar || watched == m_titleBar)
+            if (watched == m_controlBar || watched == m_titleBar
+                || watched == m_imageToolBar)
                 m_hideTimer->stop();
             break;
         case QEvent::Leave:
-            if (watched == m_controlBar || watched == m_titleBar)
+            if (watched == m_controlBar || watched == m_titleBar
+                || watched == m_imageToolBar)
                 restartHideTimer();
             break;
         default:
@@ -5441,6 +5983,7 @@ void MainWindow::dropEvent(QDropEvent* event)
 {
     QStringList files;
     QStringList directories;
+    QStringList images;
     QString torrent;
     QString archive;
     for (const QUrl& url : event->mimeData()->urls()) {
@@ -5454,6 +5997,8 @@ void MainWindow::dropEvent(QDropEvent* event)
             torrent = info.absoluteFilePath();
         else if (info.isFile() && PlaylistManager::isArchiveFile(info.absoluteFilePath()))
             archive = info.absoluteFilePath();
+        else if (info.isFile() && PlaylistManager::isImageFile(info.absoluteFilePath()))
+            images << info.absoluteFilePath();
         else if (info.isFile() && PlaylistManager::isVideoFile(info.absoluteFilePath()))
             files << info.absoluteFilePath();
     }
@@ -5472,10 +6017,29 @@ void MainWindow::dropEvent(QDropEvent* event)
         return;
     }
 
+    // 只拖入图片：进入图片浏览（不加入视频列表）。
+    if (!images.isEmpty() && files.isEmpty() && directories.isEmpty()) {
+        browseImages(images, 0);
+        event->acceptProposedAction();
+        return;
+    }
+
     const int before = m_playlistModel.count();
     for (const QString& directory : directories)
         m_playlistModel.scanDirectory(directory);
     updatePlaylistUi();
+
+    // 只拖入含图片的目录：目录里没有音视频时直接开始浏览图片。
+    if (files.isEmpty() && m_playlistModel.count() == before && !directories.isEmpty()) {
+        QStringList dirImages;
+        for (const QString& directory : directories)
+            dirImages << collectImageFiles(directory, true);
+        if (!dirImages.isEmpty()) {
+            browseImages(dirImages, 0);
+            event->acceptProposedAction();
+            return;
+        }
+    }
 
     QString preferred = files.isEmpty() ? QString() : files.first();
     if (preferred.isEmpty() && m_playlistModel.count() > before)

@@ -66,6 +66,21 @@ bool isArchiveFile(const QFileInfo& info)
            suffix == QStringLiteral("7z");
 }
 
+bool isImageFile(const QFileInfo& info)
+{
+    if (!info.isFile())
+        return false;
+    const QString suffix = info.suffix().toLower();
+    static const QStringList exts = {
+        QStringLiteral("png"),  QStringLiteral("jpg"),  QStringLiteral("jpeg"),
+        QStringLiteral("jfif"), QStringLiteral("bmp"),  QStringLiteral("gif"),
+        QStringLiteral("webp"), QStringLiteral("tif"),  QStringLiteral("tiff"),
+        QStringLiteral("ico"),  QStringLiteral("ppm"),  QStringLiteral("pgm"),
+        QStringLiteral("pbm"),  QStringLiteral("xbm"),  QStringLiteral("xpm"),
+    };
+    return exts.contains(suffix);
+}
+
 QString humanSize(qint64 bytes)
 {
     if (bytes < 1024)
@@ -307,14 +322,23 @@ FileDialog::FileDialog(Mode mode, QWidget* parent)
     navigateTo(m_currentDir);
 }
 
-QStringList FileDialog::pickFiles(QWidget* parent, const QString& startDir)
+QStringList FileDialog::pickFiles(QWidget* parent, const QString& startDir, int filterIndex)
 {
     FileDialog dialog(Mode::OpenFiles, parent);
     if (!startDir.isEmpty())
         dialog.navigateTo(startDir);
+    if (filterIndex > 0 && dialog.m_filterCombo &&
+        filterIndex < dialog.m_filterCombo->count()) {
+        dialog.m_filterCombo->setCurrentIndex(filterIndex);
+    }
     if (dialog.exec() != QDialog::Accepted)
         return {};
     return dialog.property("selectedFiles").toStringList();
+}
+
+QStringList FileDialog::pickImageFiles(QWidget* parent, const QString& startDir)
+{
+    return pickFiles(parent, startDir, 3);
 }
 
 QString FileDialog::pickDirectory(QWidget* parent, const QString& startDir)
@@ -443,6 +467,7 @@ QWidget* FileDialog::createToolbar()
     m_filterCombo->addItem(QStringLiteral("媒体文件"));
     m_filterCombo->addItem(QStringLiteral("压缩包"));
     m_filterCombo->addItem(QStringLiteral("种子文件"));
+    m_filterCombo->addItem(QStringLiteral("图片文件"));
     m_filterCombo->addItem(QStringLiteral("所有文件"));
     m_filterCombo->setStyleSheet(
         QStringLiteral("QComboBox{background:rgba(255,255,255,10);border:1px solid rgba(255,255,255,16);"
@@ -721,6 +746,8 @@ void FileDialog::populate()
                 continue;
             if (filter == 2 && !isTorrentFile(info))
                 continue;
+            if (filter == 3 && !isImageFile(info))
+                continue;
         }
         auto* item = new QListWidgetItem(info.fileName(), m_list);
         item->setData(Qt::UserRole, isDir);
@@ -740,6 +767,7 @@ void FileDialog::updateEmptyState()
     const int filter = m_filterCombo ? m_filterCombo->currentIndex() : 0;
     m_emptyLabel->setText(filter == 1 ? QStringLiteral("此文件夹没有可用的压缩包")
                             : filter == 2 ? QStringLiteral("此文件夹没有可用的种子文件")
+                            : filter == 3 ? QStringLiteral("此文件夹没有可用的图片")
                                           : QStringLiteral("此文件夹没有可用的媒体文件"));
     m_emptyLabel->setVisible(empty);
     m_list->setVisible(!empty);

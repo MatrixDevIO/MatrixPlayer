@@ -486,6 +486,58 @@ void IconButton::drawIcon(QPainter& painter, const QRectF& area, const QColor& c
         painter.drawPath(arrow);
         break;
     }
+    case Icon::ZoomIn:
+    case Icon::ZoomOut: {
+        // 放大镜 + 加号 / 减号。
+        painter.drawEllipse(QPointF(-1.5, -1.5), 6.0, 6.0);
+        line(3.0, 3.0, 8.5, 8.5);
+        line(-4.5, -1.5, 1.5, -1.5);
+        if (m_icon == Icon::ZoomIn)
+            line(-1.5, -4.5, -1.5, 1.5);
+        break;
+    }
+    case Icon::Fit: {
+        // 四角括号表示视口，中间小画面表示整图适应窗口。
+        line(-8.0, -4.0, -8.0, -8.0);
+        line(-8.0, -8.0, -4.0, -8.0);
+        line(8.0, -4.0, 8.0, -8.0);
+        line(8.0, -8.0, 4.0, -8.0);
+        line(-8.0, 4.0, -8.0, 8.0);
+        line(-8.0, 8.0, -4.0, 8.0);
+        line(8.0, 4.0, 8.0, 8.0);
+        line(8.0, 8.0, 4.0, 8.0);
+        painter.setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawRoundedRect(QRectF(-4.5, -3.5, 9.0, 7.0), 1.2, 1.2);
+        break;
+    }
+    case Icon::ActualSize: {
+        // 外框 + 居中实心像素块：原始 1:1。
+        painter.drawRoundedRect(QRectF(-8.0, -8.0, 16.0, 16.0), 2.4, 2.4);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawRoundedRect(QRectF(-3.0, -3.0, 6.0, 6.0), 1.2, 1.2);
+        break;
+    }
+    case Icon::Rotate: {
+        // 顺时针接近一圈的圆弧 + 箭头。
+        painter.drawArc(QRectF(-7.5, -7.5, 15.0, 15.0), 70 * 16, 285 * 16);
+        line(7.6, -4.4, 7.6, 0.6);
+        line(7.6, -4.4, 2.6, -4.4);
+        break;
+    }
+    case Icon::Slideshow: {
+        // 相框 + 播放三角。
+        painter.drawRoundedRect(QRectF(-8.5, -6.5, 17.0, 13.0), 2.2, 2.2);
+        QPainterPath tri;
+        tri.moveTo(-2.2, -3.2);
+        tri.lineTo(3.4, 0.0);
+        tri.lineTo(-2.2, 3.2);
+        tri.closeSubpath();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawPath(tri);
+        break;
+    }
     }
 
     painter.restore();

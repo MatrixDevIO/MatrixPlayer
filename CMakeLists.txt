@@ -74,6 +74,10 @@ set(MATRIXPLAYER_SOURCES
     src/ui/ControlBar.cpp
     src/ui/TitleBar.h
     src/ui/TitleBar.cpp
+    src/ui/ImageView.h
+    src/ui/ImageView.cpp
+    src/ui/ImageToolBar.h
+    src/ui/ImageToolBar.cpp
     src/ui/PlaylistPanel.h
     src/ui/PlaylistPanel.cpp
     src/ui/SettingsPanel.h

@@ -20,6 +20,8 @@ class AdOverlay;
 class ControlBar;
 class EmptyState;
 class IconButton;
+class ImageToolBar;
+class ImageView;
 class MediaSession;
 class MusicView;
 class PlaylistPanel;
@@ -88,6 +90,25 @@ private:
     void updatePlaylistHandle();
     void updateWindowRounding();
     void openFolderDialog();
+
+    // 图片浏览：选中图片文件后进入图片模式，不占用视频播放列表。
+    void openImageDialog();
+    // 浏览图片序列：单张传入时自动收集同目录其他图片，按文件名顺序排列。
+    void browseImages(const QStringList& files, int index = 0);
+    // 显示指定序号的图片；失败返回 false。
+    bool showImageAt(int index);
+    void stepImage(int delta);
+    void toggleImageSlideshow();
+    void leaveImageMode(bool restoreUi = true);
+    void updateImageInfo();
+    // 同步浮动工具栏的翻页可用性、幻灯片状态与缩放比例显示。
+    void updateImageToolBar();
+    // 图片模式浮动工具栏：鼠标移动时浮现，静止后自动隐藏。
+    void showImageToolBar();
+    void hideImageToolBar();
+    // 收集目录中的图片文件（按路径排序）；recursive=false 只看当前目录。
+    static QStringList collectImageFiles(const QString& dir, bool recursive = false);
+    void showImageContextMenu(const QPoint& globalPos);
     void pasteClipboardUrl();
     void openUrlDialog(bool addOnly = false);
     // 输入磁力链接的弹窗：确认后直接交给 BT 引擎边下边播。
@@ -227,6 +248,15 @@ private:
     QWidget* m_body = nullptr;
     QVBoxLayout* m_rootLayout = nullptr;
     VideoRender* m_video = nullptr;
+    // 图片浏览画布：与视频渲染共用 m_body 覆盖区，图片模式下显示。
+    ImageView* m_imageView = nullptr;
+    ImageToolBar* m_imageToolBar = nullptr;
+    bool m_imageMode = false;
+    QStringList m_imageFiles;
+    int m_imageIndex = -1;
+    bool m_slideshowEnabled = false;
+    bool m_playlistVisibleBeforeImage = true;
+    QTimer* m_slideshowTimer = nullptr;
     // 音乐播放模式的画面（圆形封面 + 曲目信息），与视频渲染互斥显示。
     MusicView* m_musicView = nullptr;
     bool m_musicMode = false;

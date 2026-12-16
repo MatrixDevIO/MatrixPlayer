@@ -42,6 +42,12 @@ public:
         More,
         FilePlus,
         Sort,
+        ZoomIn,
+        ZoomOut,
+        Fit,
+        ActualSize,
+        Rotate,
+        Slideshow,
     };
     Q_ENUM(Icon)
 

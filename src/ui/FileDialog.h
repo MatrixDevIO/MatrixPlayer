@@ -21,7 +21,10 @@ public:
 
     explicit FileDialog(Mode mode, QWidget* parent = nullptr);
 
-    static QStringList pickFiles(QWidget* parent, const QString& startDir = QString());
+    static QStringList pickFiles(QWidget* parent, const QString& startDir = QString(),
+                                 int filterIndex = 0);
+    // 图片浏览入口：默认切到「图片文件」过滤器。
+    static QStringList pickImageFiles(QWidget* parent, const QString& startDir = QString());
     static QString pickDirectory(QWidget* parent, const QString& startDir = QString());
 
 protected:
